@@ -1673,3 +1673,4 @@ function resetAll() {
   sseClients.clear();
 }
 module.exports.resetAll = resetAll;
+module.exports.resetSession = resetSession;

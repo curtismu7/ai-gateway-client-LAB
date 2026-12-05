@@ -4,6 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
+const http = require('node:http');
 const path = require('node:path');
 
 function withServer(env, fn) {
@@ -27,6 +28,24 @@ function withServer(env, fn) {
 
 const post = (url, body) => fetch(`${url}/api/mode`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url }, body: JSON.stringify(body) });
 const info = async (url) => (await (await fetch(`${url}/api/info`)).json());
+
+function relayEvents(url) {
+  return new Promise((resolve, reject) => {
+    const request = http.get(`${url}/api/gateway/events`, (response) => {
+      const events = [];
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => {
+        for (const part of chunk.split('\n\n')) {
+          const event = /^event: (.+)$\ndata: (.+)$/m.exec(part);
+          if (event) events.push({ type: event[1], data: JSON.parse(event[2]) });
+        }
+      });
+      response.on('error', reject);
+      resolve({ events, response, request });
+    });
+    request.on('error', reject);
+  });
+}
 
 test('GET /api/info: mock by default; realAvailable reflects a configured gateway host', async () => {
   await withServer({ MODE: 'mock', STANDALONE_ENV: path.join(__dirname, 'missing-test-settings.env'), PRIVILEGE_GATEWAY_HOST: '', HOSTED_MCPGW_URL: '', HOSTED_HOSTILE_MCP_URL: '' }, async (url) => {
@@ -71,5 +90,27 @@ test('POST /api/mode clears the previous mode session and trace without contacti
     assert.deepEqual(await (await fetch(`${url}/api/gateway/trace`)).json(), { action: null, exchanges: [] });
     const mode = await (await fetch(`${url}/api/gateway/mode`)).json();
     assert.equal(mode.netguard.outbound, 0, 'the whole scenario stayed inside the in-process Mock');
+  });
+});
+
+test('POST /api/mode clears evidence without dropping the existing relay event stream', async () => {
+  await withServer({ MODE: 'mock', STANDALONE_ENV: path.join(__dirname, 'missing-test-settings.env'), PRIVILEGE_GATEWAY_HOST: '', HOSTED_MCPGW_URL: '', HOSTED_HOSTILE_MCP_URL: '' }, async (url) => {
+    const stream = await relayEvents(url);
+    try {
+      assert.equal((await post(url, { source: 'mock' })).status, 200);
+      const response = await fetch(`${url}/api/gateway/mock/sample`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: url }, body: JSON.stringify({ sample: 'large' }),
+      });
+      assert.equal(response.status, 200);
+      const deadline = Date.now() + 2000;
+      while (!stream.events.some((event) => event.type === 'config' && event.data.sample === 'large') && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.ok(stream.events.some((event) => event.type === 'config' && event.data.sample === 'large'), 'the new mode emits relay events on the already-connected SSE client');
+      assert.deepEqual(await (await fetch(`${url}/api/gateway/trace`)).json(), { action: null, exchanges: [] });
+    } finally {
+      stream.request.destroy();
+      stream.response.destroy();
+    }
   });
 });

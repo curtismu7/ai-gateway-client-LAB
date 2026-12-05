@@ -259,6 +259,8 @@ describe('final UI integration contract', () => {
     let finishCatalog;
     let complete = false;
     let refreshing = false;
+    let finishSettledTrace;
+    let settleTrace = false;
     const exchange = (step, status, error) => ({ step, title: `Recorded hop ${step}`, status, door: 'privilege', trace: { request: {}, response: { status, headers: {}, body: { error } }, decisions: [] } });
     api.get.mockImplementation(async (path) => {
       if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
@@ -270,7 +272,12 @@ describe('final UI integration contract', () => {
           finishCatalog = () => { complete = true; resolve({ ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } }); };
         });
       }
-      if (path === '/api/gateway/trace') return { ok: true, data: { action: { id: 11, label: 'Catalog' }, exchanges: complete ? [exchange(1, 200, null), exchange(2, 403, 'late refusal')] : [exchange(1, 200, null)] } };
+      if (path === '/api/gateway/trace') {
+        if (settleTrace) return new Promise((resolve) => {
+          finishSettledTrace = () => resolve({ ok: true, data: { action: { id: 11, label: 'Catalog' }, exchanges: [exchange(1, 200, null), exchange(2, 403, 'late refusal')] } });
+        });
+        return { ok: true, data: { action: { id: 11, label: 'Catalog' }, exchanges: [exchange(1, 200, null)] } };
+      }
       return { ok: true, data: {} };
     });
     render(<ThemeProvider><App /></ThemeProvider>);
@@ -285,7 +292,10 @@ describe('final UI integration contract', () => {
     await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('1 of 1 hops'));
     expect(screen.queryByTestId('verdict-banner')).toBeNull();
     expect(api.get.mock.calls.filter(([path]) => path === '/api/gateway/trace')).toHaveLength(1);
+    settleTrace = true;
     await act(async () => { finishCatalog(); await Promise.resolve(); });
+    await waitFor(() => expect(finishSettledTrace).toBeTypeOf('function'));
+    await act(async () => { finishSettledTrace(); await Promise.resolve(); });
     expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('REFUSED');
     expect(screen.getByTestId('evidence-count')).toHaveTextContent('2 of 2 hops');
     fireEvent.click(screen.getByTestId('row-2'));

@@ -74,7 +74,7 @@ export default function AgentRunTab({ authenticated, busy, backgroundBusy = fals
     setTraceLoading(true);
     api.get('/api/gateway/trace').then(({ ok, data }) => {
       if (loadedKey.current !== request) return;
-      setTraceLoading(false);
+      setTraceLoading(backgroundBusy);
       setBaselineReady(ok);
       setBaselineError(!ok);
       if (!ok) return;

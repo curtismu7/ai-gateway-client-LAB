@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useLayoutEffect } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import AgentRunTab from '../AgentRunTab.jsx';
@@ -112,16 +112,30 @@ describe('AgentRunTab recorded evidence', () => {
     expect(screen.queryByTestId('verdict-banner')).toBeNull();
   });
 
-  it('reveals newly recorded hops when a partial action completes under the same ID', async () => {
+  it('never announces a partial action as done while its settled reread is pending', async () => {
     const first = reply(7, 200, 'catalog');
     const refusal = reply(7, 403, 'catalog');
     refusal.data.exchanges = [structuredClone(first.data.exchanges[0]), ...refusal.data.exchanges];
+    let finishSettledRead;
     api.get.mockResolvedValueOnce(first);
-    api.get.mockResolvedValueOnce(refusal);
-    const { rerender } = render(<AgentRunTab authenticated busy={true} backgroundBusy={true} refreshKey={0} source="mock" onRun={vi.fn()} />);
+    const frames = [];
+    function CaptureSettledFrame({ children }) {
+      useLayoutEffect(() => {
+        frames.push({ verdict: screen.queryByTestId('verdict-announce')?.textContent, status: screen.getByTestId('agent-status').textContent, now: screen.queryByTestId('now-announce')?.textContent });
+      });
+      return children;
+    }
+    const { rerender } = render(<CaptureSettledFrame><AgentRunTab authenticated busy={true} backgroundBusy={true} refreshKey={0} source="mock" onRun={vi.fn()} /></CaptureSettledFrame>);
     await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('1 of 1 hops'));
     expect(screen.queryByTestId('verdict-banner')).toBeNull();
-    rerender(<AgentRunTab authenticated busy={false} backgroundBusy={false} refreshKey={1} source="mock" onRun={vi.fn()} />);
+    api.get.mockImplementationOnce(() => new Promise((resolve) => { finishSettledRead = () => resolve(refusal); }));
+    rerender(<CaptureSettledFrame><AgentRunTab authenticated busy={false} backgroundBusy={false} refreshKey={0} source="mock" onRun={vi.fn()} /></CaptureSettledFrame>);
+    expect(frames.at(-1)).toEqual({ verdict: '', status: 'Ready', now: '' });
+    expect(screen.queryByTestId('verdict-banner')).toBeNull();
+    expect(screen.queryByText('The gateway answered. Select a hop for the exact request and response.')).toBeNull();
+    expect(screen.getByTestId('composer-run')).toHaveAttribute('aria-disabled', 'true');
+    expect(api.get).toHaveBeenCalledTimes(2);
+    await act(async () => { finishSettledRead(); await Promise.resolve(); });
     await waitFor(() => expect(screen.getByTestId('verdict-banner')).toHaveTextContent('REFUSED'));
     await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('2 of 2 hops'));
     expect(screen.getByTestId('row-2')).toBeInTheDocument();
