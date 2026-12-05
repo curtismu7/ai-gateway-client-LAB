@@ -1601,8 +1601,7 @@ router.put('/mode', express.json(), (req, res) => {
   const err = mode.setMode(next, { confirm: req.body?.confirm === true });
   if (err) return res.status(err === 'confirm_required' ? 409 : 400).json({ error: err, message: MODE_MESSAGES[err] });
   // A mode change starts a clean session: no token, no client registration or tool list from the other mode.
-  resetSession();
-  emitEvent(session, 'config', { mode: mode.currentMode() });
+  resetSessionAnnounceMode();
   res.json({ mode: mode.currentMode(), liveConfirmed: mode.isLiveConfirmed(), simulated: mode.isMock() });
 });
 
@@ -1667,6 +1666,12 @@ function resetSession() {
   dcrClientCache.clear();
 }
 
+/** Clears the previous mode's state and announces the new one on connected relay streams. */
+function resetSessionAnnounceMode() {
+  resetSession();
+  emitEvent(session, 'config', { mode: mode.currentMode() });
+}
+
 /** Clears the session, SSE clients and cached client registrations (used by POST /api/reset). */
 function resetAll() {
   resetSession();
@@ -1674,3 +1679,4 @@ function resetAll() {
 }
 module.exports.resetAll = resetAll;
 module.exports.resetSession = resetSession;
+module.exports.resetSessionAnnounceMode = resetSessionAnnounceMode;

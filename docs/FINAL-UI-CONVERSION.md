@@ -80,7 +80,14 @@ The read-only review of `3f40896848239a8750f0b072ac212297d909eb5f` confirmed sco
 | P3 one painted frame could announce `ALLOWED` / `Done` from partial Tools-owned evidence before its settled-reread effect began | The first read retains `traceLoading` while `backgroundBusy` is true, synchronously suppressing verdict, turns and Now completion. A layout-effect regression captures the exact pre-passive-effect frame: before the fix it showed `ALLOWED. Every recorded exchange answered successfully.`, `Done` and `Done: 1 step ran`; afterward all completion output is empty until the delayed settled response. The focused 29 web tests and full suite pass. Production DOM-frame recording shows no verdict or Done announcement before all four settled hops, then exactly one additional trace read and four of four hops. |
 | Optional P3 successful `POST /api/mode` dropped SSE clients, leaving Relay log stale | It now uses the same `resetSession()` as the established `PUT /api/gateway/mode`, clearing session/evidence while retaining connected relay streams. A Mock-only regression failed first because no post-switch event reached an existing stream and now passes; production Relay log verification also passes. Full Reset still uses `resetAll()` and is unchanged. |
 
-- [ ] **Final re-review** — clean from `3f40896`; superseding head includes the two fixes above and is pending one fresh read-only exact-head review. Owner merge/visual acceptance remains required.
+The read-only review of `3a2727cc9242fb31070ff0cb430dffbad29f193d` accepted both fixes above and reported one remaining P3 parity gap plus an optional P3 cleanup. It ran no tests and could not independently execute shell hash/status commands; those checks remain separately evidenced by the implementer.
+
+| `3a2727c` finding | Resolution and coverage |
+| --- | --- |
+| P3 successful `POST /api/mode` retained SSE clients but did not announce the mode to other tabs, unlike `PUT /api/gateway/mode` | Both routes now call the same `resetSessionAnnounceMode()` helper: clear session/evidence, retain clients, emit config `{ mode }`. A Mock-only SSE regression failed first on the missing mode event and now passes, as does the full 106-test server suite. The focused production Relay log shows the new mode and subsequent sample event. Full Reset still uses `resetAll()`. |
+| Optional P3 the conversion left superseded `ModeToggle.jsx`, `ModeToggle.css` and `ShelfLink.jsx` unreferenced | The three dead lab-owned components are removed; repository-wide import checks find no remaining consumer. Shared TopMenu Shelf and mode controls remain intact. The web suites and production build pass. |
+
+- [ ] **Final re-review** — `3a2727c` had the two findings above; the superseding head resolves both and is pending one fresh read-only exact-head review. Owner merge/visual acceptance remains required.
 
 ## Parked
 

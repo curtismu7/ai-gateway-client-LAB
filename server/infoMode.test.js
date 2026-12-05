@@ -103,9 +103,11 @@ test('POST /api/mode clears evidence without dropping the existing relay event s
       });
       assert.equal(response.status, 200);
       const deadline = Date.now() + 2000;
-      while (!stream.events.some((event) => event.type === 'config' && event.data.sample === 'large') && Date.now() < deadline) {
+      while ((!stream.events.some((event) => event.type === 'config' && event.data.mode === 'mock')
+        || !stream.events.some((event) => event.type === 'config' && event.data.sample === 'large')) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
+      assert.ok(stream.events.some((event) => event.type === 'config' && event.data.mode === 'mock'), 'the switch announces its new mode to already-connected SSE clients');
       assert.ok(stream.events.some((event) => event.type === 'config' && event.data.sample === 'large'), 'the new mode emits relay events on the already-connected SSE client');
       assert.deepEqual(await (await fetch(`${url}/api/gateway/trace`)).json(), { action: null, exchanges: [] });
     } finally {
