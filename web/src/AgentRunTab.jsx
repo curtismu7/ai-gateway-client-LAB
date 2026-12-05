@@ -58,6 +58,8 @@ export default function AgentRunTab({ authenticated, busy, backgroundBusy = fals
   const [selected, setSelected] = useState(null);
   const [runKey, setRunKey] = useState('');
   const [baselineReady, setBaselineReady] = useState(false);
+  const [baselineError, setBaselineError] = useState(false);
+  const [traceLoading, setTraceLoading] = useState(true);
   const loadedKey = useRef(null);
   const displayedAction = useRef(null);
   const hops = agentHops(run);
@@ -68,9 +70,13 @@ export default function AgentRunTab({ authenticated, busy, backgroundBusy = fals
     const request = {};
     loadedKey.current = request;
     setBaselineReady(false);
+    setBaselineError(false);
+    setTraceLoading(true);
     api.get('/api/gateway/trace').then(({ ok, data }) => {
       if (loadedKey.current !== request) return;
-      setBaselineReady(true);
+      setTraceLoading(false);
+      setBaselineReady(ok);
+      setBaselineError(!ok);
       if (!ok) return;
       const next = data?.action && data.exchanges?.length ? data : null;
       displayedAction.current = data?.action?.id ?? null;
@@ -103,14 +109,14 @@ export default function AgentRunTab({ authenticated, busy, backgroundBusy = fals
   const failed = hops.some((hop) => hop.verdict === 'deny');
   const agent = <SharedAgentColumn
     agent={{ initials: 'MCP', name: 'Gateway protocol runner', actingFor: source === 'mock' ? 'the simulated gateway' : 'the configured gateway' }}
-    status={busy ? 'running' : run ? (failed ? 'refused' : 'done') : 'ready'}
-    now={run ? nowOf(live) : null}
+    status={busy ? 'running' : run && !traceLoading ? (failed ? 'refused' : 'done') : 'ready'}
+    now={run && !traceLoading ? nowOf(live) : baselineError ? { announce: 'Evidence unavailable. The gateway trace could not be read; use Reset to try the baseline again.' } : null}
     starter={{ title: 'Run the OAuth-PKCE gateway flow', blurb: 'Sign in if needed, discover the selected door, then inspect its actual exchanges. No model or chat agent is called.' }}
-    turns={run && !busy ? [{ id: runKey, text: failed ? 'The run completed with a refusal. Select a hop for the exact request and response.' : 'The gateway answered. Select a hop for the exact request and response.', outcome: failed ? 'DENY' : 'PERMIT' }] : []}
-    composer={{ kind: 'run', onSubmit: runNow, running: busy, disabled: !baselineReady, label: authenticated ? 'Refresh the gateway run' : 'Run the gateway flow', disabledReason: busy ? 'The current run is still in progress.' : 'Reading the current gateway evidence.' }}
+    turns={run && !busy && !traceLoading ? [{ id: runKey, text: failed ? 'The run completed with a refusal. Select a hop for the exact request and response.' : 'The gateway answered. Select a hop for the exact request and response.', outcome: failed ? 'DENY' : 'PERMIT' }] : []}
+    composer={{ kind: 'run', onSubmit: runNow, running: busy, disabled: !baselineReady, label: authenticated ? 'Refresh the gateway run' : 'Run the gateway flow', disabledReason: busy ? 'The current run is still in progress.' : baselineError ? 'Evidence unavailable. Use Reset to try the baseline again.' : 'Reading the current gateway evidence.' }}
   />;
   const evidence = <SharedEvidenceColumn hops={hops} shown={live.shown} started={Boolean(run)} selected={selected} onSelect={setSelected}
-    onCloseDetail={() => setSelected(null)} decision={run && !busy && live.done ? { outcome: failed ? 'DENY' : 'PERMIT', text: failed ? 'At least one recorded exchange was refused or unanswered.' : 'Every recorded exchange answered successfully.' } : null}
+    onCloseDetail={() => setSelected(null)} decision={run && !busy && !traceLoading && live.done ? { outcome: failed ? 'DENY' : 'PERMIT', text: failed ? 'At least one recorded exchange was refused or unanswered.' : 'Every recorded exchange answered successfully.' } : null}
     views={['sequence', 'reel', 'topology', 'tokens']} defaultView="sequence"
     JsonView={Json} working={busy || live.playing} onReplay={live.replay} onSkip={live.skip} runKey={runKey}
     saveTurns={run ? [{ id: runKey, text: 'Run the gateway flow', outcome: failed ? 'DENY' : 'PERMIT' }] : []}

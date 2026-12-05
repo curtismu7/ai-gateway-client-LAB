@@ -158,6 +158,31 @@ describe('AgentRunTab recorded evidence', () => {
     expect(api.get).toHaveBeenCalledTimes(2);
   });
 
+  it('does not replace an explicit Run with a reread when its catalog settles', async () => {
+    api.get.mockResolvedValue(reply(10, 200, 'catalog'));
+    const { rerender } = render(<AgentRunTab authenticated busy={true} backgroundBusy={false} refreshKey={0} source="mock" onRun={vi.fn()} />);
+    await screen.findByTestId('row-1');
+    expect(api.get).toHaveBeenCalledTimes(1);
+    rerender(<AgentRunTab authenticated busy={false} backgroundBusy={false} refreshKey={0} source="mock" onRun={vi.fn()} />);
+    expect(api.get).toHaveBeenCalledTimes(1);
+    await screen.findByTestId('verdict-banner');
+    expect(api.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Run disabled when the initial trace baseline cannot be read', async () => {
+    api.get.mockResolvedValueOnce({ ok: false, data: { error: 'Trace unavailable.' } });
+    const onRun = vi.fn(async () => false);
+    render(<AgentRunTab authenticated busy={false} backgroundBusy={false} refreshKey={0} source="mock" onRun={onRun} />);
+    await screen.findByTestId('composer-run');
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('composer-run')).toHaveAttribute('aria-disabled', 'true'));
+    fireEvent.click(screen.getByTestId('composer-run'));
+    expect(onRun).not.toHaveBeenCalled();
+    expect(screen.getByTestId('now-announce')).toHaveTextContent('Evidence unavailable');
+    expect(document.getElementById(screen.getByTestId('composer-run').getAttribute('aria-describedby'))).toHaveTextContent('Evidence unavailable');
+    expect(screen.getByTestId('evidence-count')).toHaveTextContent('nothing run yet');
+  });
+
   it('waits for the initial baseline before allowing Run', async () => {
     let finishInitialLoad;
     api.get.mockImplementationOnce(() => new Promise((resolve) => {

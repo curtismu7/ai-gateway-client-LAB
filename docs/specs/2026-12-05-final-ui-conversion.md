@@ -23,7 +23,7 @@ The shared oracle is meta-repo commit `da1b968c1eb3b4824cc2a685fb261a6a5669a052`
 
 - Switching theme while a menu or phone sheet is open, at 375 px, and then using an external theme/text-size action must keep both View-menu rows current.
 - Closing menus with Escape, resizing across breakpoints, missing Shelf-link data and disabled Flow must not strand controls or change mode.
-- Mock dial fails without changing the rendered hop/sequence labels or evidence. Copy JSON has a safe fallback. No vendored CSS is app-edited.
+- Mock dial fails without changing the rendered hop/sequence labels or evidence. Copy JSON has a safe fallback. No adopted shared CSS is app-edited; the retained lab-owned JsonPane is styled as part of this lab.
 
 ## Out of scope / parked
 

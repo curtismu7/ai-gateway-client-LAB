@@ -29,7 +29,7 @@ const post = (url, body) => fetch(`${url}/api/mode`, { method: 'POST', headers: 
 const info = async (url) => (await (await fetch(`${url}/api/info`)).json());
 
 test('GET /api/info: mock by default; realAvailable reflects a configured gateway host', async () => {
-  await withServer({ HOSTED_MCPGW_URL: '', HOSTED_HOSTILE_MCP_URL: '' }, async (url) => {
+  await withServer({ MODE: 'mock', STANDALONE_ENV: path.join(__dirname, 'missing-test-settings.env'), PRIVILEGE_GATEWAY_HOST: '', HOSTED_MCPGW_URL: '', HOSTED_HOSTILE_MCP_URL: '' }, async (url) => {
     const j = await info(url);
     assert.equal(j.source, 'mock'); assert.equal(j.realAvailable, false);
   });
@@ -39,16 +39,37 @@ test('GET /api/info: mock by default; realAvailable reflects a configured gatewa
 });
 
 test('POST /api/mode: exact body, Real refused 409 without a host, switch both ways with one', async () => {
-  await withServer({ HOSTED_MCPGW_URL: '', HOSTED_HOSTILE_MCP_URL: '' }, async (url) => {
+  await withServer({ MODE: 'mock', STANDALONE_ENV: path.join(__dirname, 'missing-test-settings.env'), PRIVILEGE_GATEWAY_HOST: '', HOSTED_MCPGW_URL: '', HOSTED_HOSTILE_MCP_URL: '' }, async (url) => {
     const bad = await post(url, { source: 'sideways' }); assert.equal(bad.status, 400);
     const extra = await post(url, { source: 'mock', extra: 1 }); assert.equal(extra.status, 400);
     const refused = await post(url, { source: 'real' }); assert.equal(refused.status, 409);
     assert.equal((await info(url)).source, 'mock', 'a refused switch changes nothing');
     const ok = await post(url, { source: 'mock' }); assert.equal(ok.status, 200);
   });
-  await withServer({ PRIVILEGE_GATEWAY_HOST: 'https://gw.example.invalid' }, async (url) => {
+  await withServer({ MODE: 'mock', STANDALONE_ENV: path.join(__dirname, 'missing-test-settings.env'), HOSTED_MCPGW_URL: '', HOSTED_HOSTILE_MCP_URL: '', PRIVILEGE_GATEWAY_HOST: 'https://gw.example.invalid' }, async (url) => {
     const up = await post(url, { source: 'real' }); assert.equal(up.status, 200); assert.equal((await up.json()).source, 'real');
     assert.equal((await info(url)).source, 'real');
     const down = await post(url, { source: 'mock' }); assert.equal(down.status, 200); assert.equal((await info(url)).source, 'mock');
+  });
+});
+
+test('POST /api/mode clears the previous mode session and trace without contacting a gateway', async () => {
+  await withServer({ MODE: 'mock', STANDALONE_ENV: path.join(__dirname, 'missing-test-settings.env'), PRIVILEGE_GATEWAY_HOST: '', HOSTED_MCPGW_URL: '', HOSTED_HOSTILE_MCP_URL: '' }, async (url) => {
+    const start = await (await fetch(`${url}/api/gateway/auth/start`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url }, body: JSON.stringify({ returnTo: '/' }),
+    })).json();
+    const authorize = await fetch(start.authUrl, { redirect: 'manual' });
+    assert.equal(authorize.status, 302);
+    assert.equal((await fetch(authorize.headers.get('location'), { redirect: 'manual' })).status, 302);
+    assert.equal((await (await fetch(`${url}/api/gateway/state`)).json()).oauth.authenticated, true);
+    const catalog = await fetch(`${url}/api/gateway/catalog`);
+    assert.equal(catalog.status, 200);
+    assert.ok((await (await fetch(`${url}/api/gateway/trace`)).json()).exchanges.length > 0);
+    const switched = await post(url, { source: 'mock' });
+    assert.equal(switched.status, 200);
+    assert.equal((await (await fetch(`${url}/api/gateway/state`)).json()).oauth.authenticated, false);
+    assert.deepEqual(await (await fetch(`${url}/api/gateway/trace`)).json(), { action: null, exchanges: [] });
+    const mode = await (await fetch(`${url}/api/gateway/mode`)).json();
+    assert.equal(mode.netguard.outbound, 0, 'the whole scenario stayed inside the in-process Mock');
   });
 });

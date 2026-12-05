@@ -15,7 +15,7 @@ export default function SheetNavigation({ children, sheetOnly = false }) {
           if (menu?.getAttribute('aria-expanded') === 'true') menu.click();
         }}
       >
-        <nav className="shell-nav">{children}</nav>
+        <nav className="shell-nav" aria-label="Lab views">{children}</nav>
       </span>
     </>
   );
