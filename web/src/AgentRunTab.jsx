@@ -53,23 +53,30 @@ export default function AgentRunTab({ authenticated, busy, onRun, refreshKey, so
   const [run, setRun] = useState(null);
   const [selected, setSelected] = useState(null);
   const [runKey, setRunKey] = useState('');
+  const [baselineReady, setBaselineReady] = useState(false);
   const loadedKey = useRef(null);
+  const displayedAction = useRef(null);
   const hops = agentHops(run);
   const live = useRevealedHops({ hops, runKey, holds: 'terminal' });
   useEffect(() => {
     const request = {};
     loadedKey.current = request;
+    setBaselineReady(false);
     api.get('/api/gateway/trace').then(({ ok, data }) => {
-      if (loadedKey.current !== request || !ok) return;
-      setRun(data?.action ? data : null);
+      if (loadedKey.current !== request) return;
+      setBaselineReady(true);
+      if (!ok) return;
+      const next = data?.action && data.exchanges?.length ? data : null;
+      displayedAction.current = next?.action?.id ?? null;
+      setRun(next);
       setSelected(null);
-      setRunKey(data?.action ? `${data.action.id}` : '');
+      setRunKey(next ? `${next.action.id}` : '');
     });
     return () => { loadedKey.current = null; };
   }, [refreshKey]);
 
   async function runNow() {
-    const beforeRun = run?.action?.id ?? null;
+    const beforeRun = displayedAction.current;
     const request = {};
     loadedKey.current = request;
     setRun(null); setSelected(null);
@@ -81,8 +88,10 @@ export default function AgentRunTab({ authenticated, busy, onRun, refreshKey, so
     const nextId = data?.action?.id ?? null;
     // A Reset or mode change during this Run owns the newer trace read.
     if (loadedKey.current === request && ok && (result === true || nextId !== beforeRun)) {
-      setRun(data?.action ? data : null); setSelected(null);
-      setRunKey(data?.action ? `${data.action.id}` : '');
+      const next = data?.action && data.exchanges?.length ? data : null;
+      displayedAction.current = next?.action?.id ?? null;
+      setRun(next); setSelected(null);
+      setRunKey(next ? `${next.action.id}` : '');
     }
   }
   const failed = hops.some((hop) => hop.verdict === 'deny');
@@ -92,7 +101,7 @@ export default function AgentRunTab({ authenticated, busy, onRun, refreshKey, so
     now={run ? nowOf(live) : null}
     starter={{ title: 'Run the OAuth-PKCE gateway flow', blurb: 'Sign in if needed, discover the selected door, then inspect its actual exchanges. No model or chat agent is called.' }}
     turns={run ? [{ id: runKey, text: failed ? 'The run completed with a refusal. Select a hop for the exact request and response.' : 'The gateway answered. Select a hop for the exact request and response.', outcome: failed ? 'DENY' : 'PERMIT' }] : []}
-    composer={{ kind: 'run', onSubmit: runNow, running: busy, label: authenticated ? 'Refresh the gateway run' : 'Run the gateway flow', disabledReason: busy ? 'The current run is still in progress.' : undefined }}
+    composer={{ kind: 'run', onSubmit: runNow, running: busy, disabled: !baselineReady, label: authenticated ? 'Refresh the gateway run' : 'Run the gateway flow', disabledReason: busy ? 'The current run is still in progress.' : 'Reading the current gateway evidence.' }}
   />;
   const evidence = <SharedEvidenceColumn hops={hops} shown={live.shown} started={Boolean(run)} selected={selected} onSelect={setSelected}
     onCloseDetail={() => setSelected(null)} decision={run && live.done ? { outcome: failed ? 'DENY' : 'PERMIT', text: failed ? 'At least one recorded exchange was refused or unanswered.' : 'Every recorded exchange answered successfully.' } : null}

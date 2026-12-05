@@ -53,6 +53,30 @@ describe('AgentRunTab recorded evidence', () => {
     expect(await screen.findByTestId('step-detail')).toHaveTextContent('denied by gateway policy');
   });
 
+  it('does not restore the same action after a second failed run', async () => {
+    api.get.mockResolvedValue(reply(2, 403, 'request'));
+    render(<AgentRunTab authenticated busy={false} refreshKey={0} source="mock" onRun={vi.fn(async () => false)} />);
+    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('REFUSED');
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      fireEvent.click(screen.getByTestId('composer-run'));
+      await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('nothing run yet'));
+      expect(screen.queryByTestId('verdict-banner')).toBeNull();
+    }
+    expect(api.get).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not represent a recorded action with no exchanges as successfully completed', async () => {
+    api.get.mockResolvedValueOnce(reply(1, 200, 'catalog'));
+    api.get.mockResolvedValueOnce({ ok: true, data: { action: { id: 2, label: 'Catalog in progress' }, exchanges: [] } });
+    render(<AgentRunTab authenticated busy={false} refreshKey={0} source="mock" onRun={vi.fn(async () => true)} />);
+    await screen.findByTestId('composer-run');
+    fireEvent.click(screen.getByTestId('composer-run'));
+    await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('nothing run yet'));
+    expect(screen.queryByTestId('verdict-banner')).toBeNull();
+    expect(screen.queryByText('The gateway answered. Select a hop for the exact request and response.')).toBeNull();
+    expect(screen.getByTestId('evidence-starter')).toBeInTheDocument();
+  });
+
   it('does not represent a run with no recorded exchanges as successfully completed', async () => {
     api.get.mockResolvedValueOnce(reply(1, 200, 'catalog'));
     api.get.mockResolvedValueOnce({ ok: true, data: { action: null, exchanges: [] } });
@@ -87,21 +111,26 @@ describe('AgentRunTab recorded evidence', () => {
     expect(screen.queryByTestId('verdict-banner')).toBeNull();
   });
 
-  it('shows a later recorded refusal rather than discarding it for the originally loaded action', async () => {
+  it('waits for the initial baseline before allowing Run', async () => {
     let finishInitialLoad;
     api.get.mockImplementationOnce(() => new Promise((resolve) => {
       finishInitialLoad = () => resolve(reply(1, 200, 'catalog'));
     }));
-    api.get.mockResolvedValueOnce(reply(2, 403, 'request'));
-    render(<AgentRunTab authenticated busy={false} refreshKey={0} source="mock" onRun={vi.fn(async () => true)} />);
+    const onRun = vi.fn(async () => false);
+    render(<AgentRunTab authenticated busy={false} refreshKey={0} source="mock" onRun={onRun} />);
+    await screen.findByTestId('composer-run');
+    await waitFor(() => expect(screen.getByTestId('composer-run')).toHaveAttribute('aria-disabled', 'true'));
     fireEvent.click(screen.getByTestId('composer-run'));
-    await waitFor(() => expect(screen.getByTestId('verdict-banner')).toHaveTextContent('REFUSED'), { timeout: 15000 });
+    expect(onRun).not.toHaveBeenCalled();
     await act(async () => {
       finishInitialLoad();
       await Promise.resolve();
     });
-    expect(screen.getByTestId('verdict-banner')).toHaveTextContent('REFUSED');
-    fireEvent.click(await screen.findByTestId('row-1'));
-    await waitFor(() => expect(screen.getByTestId('step-detail')).toHaveTextContent('denied by gateway policy'));
+    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('ALLOWED');
+    expect(screen.getByTestId('composer-run')).not.toHaveAttribute('aria-disabled');
+    fireEvent.click(screen.getByTestId('composer-run'));
+    await waitFor(() => expect(onRun).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('nothing run yet'));
+    expect(screen.queryByTestId('verdict-banner')).toBeNull();
   });
 });
