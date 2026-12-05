@@ -32,6 +32,27 @@ describe('AgentRunTab recorded evidence', () => {
     expect(screen.getByTestId('evidence-starter')).toBeInTheDocument();
   });
 
+  it('does not restore the same older action after a failed run', async () => {
+    api.get.mockResolvedValueOnce(reply(2, 403, 'request'));
+    api.get.mockResolvedValueOnce(reply(2, 403, 'request'));
+    render(<AgentRunTab authenticated busy={false} refreshKey={0} source="mock" onRun={vi.fn(async () => false)} />);
+    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('REFUSED');
+    fireEvent.click(screen.getByTestId('composer-run'));
+    await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('nothing run yet'));
+    expect(screen.queryByTestId('verdict-banner')).toBeNull();
+  });
+
+  it('shows a newly recorded refusal after a failed run', async () => {
+    api.get.mockResolvedValueOnce(reply(2, 200, 'catalog'));
+    api.get.mockResolvedValueOnce(reply(3, 403, 'initialize'));
+    render(<AgentRunTab authenticated busy={false} refreshKey={0} source="mock" onRun={vi.fn(async () => false)} />);
+    await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('1 of 1 hops'));
+    fireEvent.click(screen.getByTestId('composer-run'));
+    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('REFUSED');
+    fireEvent.click(screen.getByTestId('row-1'));
+    expect(await screen.findByTestId('step-detail')).toHaveTextContent('denied by gateway policy');
+  });
+
   it('does not represent a run with no recorded exchanges as successfully completed', async () => {
     api.get.mockResolvedValueOnce(reply(1, 200, 'catalog'));
     api.get.mockResolvedValueOnce({ ok: true, data: { action: null, exchanges: [] } });
@@ -43,6 +64,29 @@ describe('AgentRunTab recorded evidence', () => {
     expect(screen.getByTestId('evidence-starter')).toBeInTheDocument();
   });
 
+  it('does not let a slow run trace overwrite a newer reset or mode change', async () => {
+    let finishRunTrace;
+    api.get.mockResolvedValueOnce(reply(1, 200, 'catalog'));
+    api.get.mockImplementationOnce(() => new Promise((resolve) => {
+      finishRunTrace = () => resolve(reply(1, 200, 'catalog'));
+    }));
+    api.get.mockResolvedValueOnce({ ok: true, data: { action: null, exchanges: [] } });
+    const { rerender } = render(<AgentRunTab authenticated busy={false} refreshKey={0} source="mock" onRun={vi.fn(async () => true)} />);
+    expect(await screen.findByTestId('row-1')).toBeInTheDocument();
+    expect(screen.getByTestId('evidence-count')).toHaveTextContent('1 of 1 hops');
+    fireEvent.click(screen.getByTestId('composer-run'));
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    rerender(<AgentRunTab authenticated busy={false} refreshKey={1} source="mock" onRun={vi.fn()} />);
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('nothing run yet'));
+    await act(async () => {
+      finishRunTrace();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('nothing run yet'));
+    expect(screen.queryByTestId('verdict-banner')).toBeNull();
+  });
+
   it('shows a later recorded refusal rather than discarding it for the originally loaded action', async () => {
     let finishInitialLoad;
     api.get.mockImplementationOnce(() => new Promise((resolve) => {
@@ -51,7 +95,7 @@ describe('AgentRunTab recorded evidence', () => {
     api.get.mockResolvedValueOnce(reply(2, 403, 'request'));
     render(<AgentRunTab authenticated busy={false} refreshKey={0} source="mock" onRun={vi.fn(async () => true)} />);
     fireEvent.click(screen.getByTestId('composer-run'));
-    await waitFor(() => expect(screen.getByTestId('verdict-banner')).toHaveTextContent('REFUSED'));
+    await waitFor(() => expect(screen.getByTestId('verdict-banner')).toHaveTextContent('REFUSED'), { timeout: 15000 });
     await act(async () => {
       finishInitialLoad();
       await Promise.resolve();

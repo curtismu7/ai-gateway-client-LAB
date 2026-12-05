@@ -69,12 +69,20 @@ export default function AgentRunTab({ authenticated, busy, onRun, refreshKey, so
   }, [refreshKey]);
 
   async function runNow() {
-    loadedKey.current = null;
+    const beforeRun = run?.action?.id ?? null;
+    const request = {};
+    loadedKey.current = request;
     setRun(null); setSelected(null);
     const result = await onRun();
-    if (result !== false) {
-      const { ok, data } = await api.get('/api/gateway/trace');
-      if (ok) { setRun(data?.action ? data : null); setRunKey(data?.action ? `${data.action.id}` : ''); }
+    // A failed action can have recorded a new gateway refusal. A redirect or a
+    // sign-in start failure has not; neither may restore the older action.
+    if (result === null) return;
+    const { ok, data } = await api.get('/api/gateway/trace');
+    const nextId = data?.action?.id ?? null;
+    // A Reset or mode change during this Run owns the newer trace read.
+    if (loadedKey.current === request && ok && (result === true || nextId !== beforeRun)) {
+      setRun(data?.action ? data : null); setSelected(null);
+      setRunKey(data?.action ? `${data.action.id}` : '');
     }
   }
   const failed = hops.some((hop) => hop.verdict === 'deny');
