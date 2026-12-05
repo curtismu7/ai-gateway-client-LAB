@@ -49,7 +49,11 @@ export function agentHops(data = {}) {
   });
 }
 
-export default function AgentRunTab({ authenticated, busy, onRun, refreshKey, source }) {
+function traceKey(data) {
+  return `${data.action.id}:${data.exchanges.length}`;
+}
+
+export default function AgentRunTab({ authenticated, busy, backgroundBusy = false, onRun, refreshKey, source }) {
   const [run, setRun] = useState(null);
   const [selected, setSelected] = useState(null);
   const [runKey, setRunKey] = useState('');
@@ -59,6 +63,8 @@ export default function AgentRunTab({ authenticated, busy, onRun, refreshKey, so
   const hops = agentHops(run);
   const live = useRevealedHops({ hops, runKey, holds: 'terminal' });
   useEffect(() => {
+    // Capture an in-flight action's ID immediately, even before its first
+    // exchange, then reread the complete action when Tools settles.
     const request = {};
     loadedKey.current = request;
     setBaselineReady(false);
@@ -67,13 +73,13 @@ export default function AgentRunTab({ authenticated, busy, onRun, refreshKey, so
       setBaselineReady(true);
       if (!ok) return;
       const next = data?.action && data.exchanges?.length ? data : null;
-      displayedAction.current = next?.action?.id ?? null;
+      displayedAction.current = data?.action?.id ?? null;
       setRun(next);
       setSelected(null);
-      setRunKey(next ? `${next.action.id}` : '');
+      setRunKey(next ? traceKey(next) : '');
     });
     return () => { loadedKey.current = null; };
-  }, [refreshKey]);
+  }, [refreshKey, backgroundBusy]);
 
   async function runNow() {
     const beforeRun = displayedAction.current;
@@ -91,7 +97,7 @@ export default function AgentRunTab({ authenticated, busy, onRun, refreshKey, so
       const next = data?.action && data.exchanges?.length ? data : null;
       displayedAction.current = next?.action?.id ?? null;
       setRun(next); setSelected(null);
-      setRunKey(next ? `${next.action.id}` : '');
+      setRunKey(next ? traceKey(next) : '');
     }
   }
   const failed = hops.some((hop) => hop.verdict === 'deny');
@@ -100,11 +106,11 @@ export default function AgentRunTab({ authenticated, busy, onRun, refreshKey, so
     status={busy ? 'running' : run ? (failed ? 'refused' : 'done') : 'ready'}
     now={run ? nowOf(live) : null}
     starter={{ title: 'Run the OAuth-PKCE gateway flow', blurb: 'Sign in if needed, discover the selected door, then inspect its actual exchanges. No model or chat agent is called.' }}
-    turns={run ? [{ id: runKey, text: failed ? 'The run completed with a refusal. Select a hop for the exact request and response.' : 'The gateway answered. Select a hop for the exact request and response.', outcome: failed ? 'DENY' : 'PERMIT' }] : []}
+    turns={run && !busy ? [{ id: runKey, text: failed ? 'The run completed with a refusal. Select a hop for the exact request and response.' : 'The gateway answered. Select a hop for the exact request and response.', outcome: failed ? 'DENY' : 'PERMIT' }] : []}
     composer={{ kind: 'run', onSubmit: runNow, running: busy, disabled: !baselineReady, label: authenticated ? 'Refresh the gateway run' : 'Run the gateway flow', disabledReason: busy ? 'The current run is still in progress.' : 'Reading the current gateway evidence.' }}
   />;
   const evidence = <SharedEvidenceColumn hops={hops} shown={live.shown} started={Boolean(run)} selected={selected} onSelect={setSelected}
-    onCloseDetail={() => setSelected(null)} decision={run && live.done ? { outcome: failed ? 'DENY' : 'PERMIT', text: failed ? 'At least one recorded exchange was refused or unanswered.' : 'Every recorded exchange answered successfully.' } : null}
+    onCloseDetail={() => setSelected(null)} decision={run && !busy && live.done ? { outcome: failed ? 'DENY' : 'PERMIT', text: failed ? 'At least one recorded exchange was refused or unanswered.' : 'Every recorded exchange answered successfully.' } : null}
     views={['sequence', 'reel', 'topology', 'tokens']} defaultView="sequence"
     JsonView={Json} working={busy || live.playing} onReplay={live.replay} onSkip={live.skip} runKey={runKey}
     saveTurns={run ? [{ id: runKey, text: 'Run the gateway flow', outcome: failed ? 'DENY' : 'PERMIT' }] : []}
