@@ -39,12 +39,6 @@ import ReleaseNotes from "./ReleaseNotes.jsx";
  *   present          { active, onToggle, label='Present (P)' } — omit when the lab has no presenter mode
  *   talkTrack       { active, onToggle } — omit when the lab has no presenter script
  *   shelfUrl        optional; when given renders the Shelf link, otherwise pass your own <ShelfLink/> via children
- *   shelf           optional; true or { headers?, credentials? }: when shelfUrl is not given, TopMenu asks the lab's
- *                    GET /api/shelf (shared/shelf-link-server) once and renders the Shelf link when it returns
- *                    { shelfUrl }; no answer, no link. headers is an object or a function returning one (a lab that
- *                    sends X-Workspace-Id or traceparent on every request passes it here); credentials defaults to "same-origin"
- *                    (the lab-proxy routes /api by the lab cookie, so the lab itself answers).
- *                    Use it instead of a <ShelfLink/> child, never with one
  *   help            { href?, onClick?, label?, title? } — the lab's documentation; omit when there are no docs.
  *                    With href: a link that opens in a new tab. Without href: a button that calls onClick
  *                    (default: go to #readme). label defaults to "Help", title to "Open this lab's documentation"
@@ -93,7 +87,6 @@ export default function TopMenu({
   present,
   talkTrack,
   shelfUrl,
-  shelf,
   help,
   version,
   onVersion,
@@ -114,23 +107,6 @@ export default function TopMenu({
   const viewPop = useRef(null);
   const viewBtn = useRef(null);
   const onVersionClick = onVersion || (() => setNotesOpen(true));
-
-  // Shelf link (owner, 2026-12-03): a lab that passes shelf (and no shelfUrl) gets the link from its own
-  // GET /api/shelf, asked once with the lab's request headers; no answer means no link, never a broken one.
-  const [fetchedShelf, setFetchedShelf] = useState(null);
-  const askShelf = Boolean(shelf) && !shelfUrl;
-  useEffect(() => {
-    if (!askShelf || typeof fetch !== "function") return undefined;
-    let alive = true;
-    const opts = typeof shelf === "object" ? shelf : {};
-    const extra = typeof opts.headers === "function" ? opts.headers() : opts.headers;
-    fetch("/api/shelf", { credentials: opts.credentials || "same-origin", headers: { Accept: "application/json", ...(extra || {}) } })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (alive && typeof d?.shelfUrl === "string" && d.shelfUrl) setFetchedShelf(d.shelfUrl); })
-      .catch(() => { /* no shelf, no link */ });
-    return () => { alive = false; };
-  }, [askShelf]);
-  const shelfHref = shelfUrl || (askShelf ? fetchedShelf : null);
 
   // The View popover closes on any click or key outside it; focus returns to its button.
   useEffect(() => {
@@ -182,8 +158,8 @@ export default function TopMenu({
         <Icon d={ICONS.help} />
       </button>
     ));
-  const shelfNode = shelfHref && (
-    <a className="tbtn tbtn--squeeze hide-sm" href={shelfHref} target="_blank" rel="noreferrer" title="Open the demo shelf (launcher)" data-testid="shelf-link">
+  const shelfNode = shelfUrl && (
+    <a className="tbtn tbtn--squeeze hide-sm" href={shelfUrl} target="_blank" rel="noreferrer" title="Open the demo shelf (launcher)" data-testid="shelf-link">
       <Icon d={ICONS.out} /><span className="tbtn__label">Shelf</span>
     </a>
   );
@@ -319,7 +295,7 @@ export default function TopMenu({
           <div className="sheet__tools">
             {present && <button type="button" className="tbtn" aria-pressed={present.active} onClick={() => { setSheetOpen(false); present.onToggle(); }}>Present</button>}
             {talkTrack && <button type="button" className="tbtn" aria-pressed={talkTrack.active} onClick={() => { setSheetOpen(false); talkTrack.onToggle(); }}>Talk track</button>}
-            {shelfHref && <a className="tbtn" href={shelfHref} target="_blank" rel="noreferrer">Shelf</a>}
+            {shelfUrl && <a className="tbtn" href={shelfUrl} target="_blank" rel="noreferrer">Shelf</a>}
             {help && (help.href
               ? <a className="tbtn" href={help.href} target="_blank" rel="noreferrer" onClick={help.onClick}>{help.label || "Help"}</a>
               : <button type="button" className="tbtn" onClick={() => { setSheetOpen(false); (help.onClick || (() => { window.location.hash = "#readme"; }))(); }}>{help.label || "Help"}</button>)}
