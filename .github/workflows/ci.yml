@@ -27,8 +27,8 @@ jobs:
           npm test --prefix server
           npm ci --prefix web
           npm test --prefix web
-      # The vendored shared stylesheet must match the hash pinned when it was last re-vendored.
-      - run: STANDALONE_UI_CANONICAL_URL=https://raw.githubusercontent.com/curtismu7/AI-DEMO-Standalone/chore/header-brand-base-size/shared/standalone-ui.css bash scripts/check-ui-standard.sh
+      # This conversion pins the selected shared snapshot, not later unrelated shared-CSS commits.
+      - run: STANDALONE_UI_CANONICAL_URL=https://raw.githubusercontent.com/curtismu7/AI-DEMO-Standalone/da1b968c1eb3b4824cc2a685fb261a6a5669a052/shared/standalone-ui.css bash scripts/check-ui-standard.sh
 
   gitleaks:
     runs-on: ubuntu-latest
