@@ -1,9 +1,7 @@
 // demo_api_ui/src/components/shared/InspectorShell.jsx
 import React, { useCallback, useEffect, useState } from 'react';
 import useDividerDrag from '../../hooks/useDividerDrag';
-import { useThemeOptional } from '../../context/ThemeContext';
 import './InspectorShell.css';
-import ShelfLink from '../ShelfLink.jsx';
 
 const LEFT_COLLAPSED_KEY = 'inspector-shell-left-collapsed';
 const NARROW_QUERY = '(max-width: 900px)';
@@ -58,6 +56,7 @@ export default function InspectorShell({
   middle,
   right,
   hideThemeToggle = false,
+  navigation,
 }) {
   // Widths moved from one combined JSON key to per-column keys when the drag
   // logic converged on useDividerDrag — a stored pre-migration width resets
@@ -75,7 +74,6 @@ export default function InspectorShell({
     storageKey: 'inspector-shell-middle-width',
   });
   const [leftCollapsed, setLeftCollapsed] = useState(loadLeftCollapsed);
-  const { theme, setTheme } = useThemeOptional();
   const isNarrow = useIsNarrow();
 
   const toggleLeftCollapsed = useCallback(() => {
@@ -92,7 +90,7 @@ export default function InspectorShell({
 
   return (
     <div className="inspector-shell-page">
-      <div className="inspector-shell-topbar">
+      <div className="inspector-shell-topbar shell-bar">
         <span
           className={
             statusOn
@@ -101,7 +99,7 @@ export default function InspectorShell({
           }
         />
         <h1>{title}</h1>
-        {left != null && (
+        {left != null && !isNarrow && (
           <button
             type="button"
             className="inspector-shell-topbar__btn"
@@ -113,23 +111,9 @@ export default function InspectorShell({
           </button>
         )}
         {statusText && <span className="inspector-shell-topbar__status">{statusText}</span>}
+        <nav className="shell-nav shell-nav--desktop" aria-label="Lab views">{navigation}</nav>
         <div className="inspector-shell-topbar__right">
-          <ShelfLink className="inspector-shell-topbar__theme-toggle" />
           {actions}
-          {!hideThemeToggle && (
-            <label className="inspector-shell-topbar__theme-toggle">
-              Theme
-              <select
-                value={theme}
-                onChange={(e) => setTheme(e.target.value)}
-                title="Switch this page between auto, light and dark"
-              >
-                <option value="auto">Auto</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </label>
-          )}
         </div>
       </div>
       {banner}
@@ -140,10 +124,11 @@ export default function InspectorShell({
             : fullHeight
               ? 'inspector-shell-grid'
               : 'inspector-shell-grid inspector-shell-grid--embedded') +
-          (isNarrow ? ' inspector-shell-grid--narrow' : '')
+          (isNarrow ? ' inspector-shell-grid--narrow' : '') +
+          (left == null && right == null ? ' inspector-shell-grid--single' : '')
         }
         style={
-          isNarrow
+          isNarrow || (left == null && right == null)
             ? undefined
             : {
                 gridTemplateColumns: leftCollapsed
@@ -152,7 +137,7 @@ export default function InspectorShell({
               }
         }
       >
-        <div
+        {left != null && <div
           className={
             leftCollapsed
               ? 'inspector-shell-col-left inspector-shell-col-left--collapsed'
@@ -161,8 +146,8 @@ export default function InspectorShell({
           aria-hidden={leftCollapsed || undefined}
         >
           {left}
-        </div>
-        {!isNarrow && (
+        </div>}
+        {!isNarrow && left != null && (
           <div
             className="inspector-shell-resize-handle"
             aria-label="Resize tool list column"
@@ -172,14 +157,14 @@ export default function InspectorShell({
           />
         )}
         <div className="inspector-shell-col-middle">{middle}</div>
-        {!isNarrow && (
+        {!isNarrow && right != null && (
           <div
             className="inspector-shell-resize-handle"
             aria-label="Resize form column"
             {...middleHandleProps}
           />
         )}
-        <div className="inspector-shell-col-right">{right}</div>
+        {right != null && <div className="inspector-shell-col-right">{right}</div>}
       </main>
     </div>
   );

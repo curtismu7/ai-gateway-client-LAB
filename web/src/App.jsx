@@ -1,10 +1,13 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import InspectorShell from './components/shared/InspectorShell';
+import ShellBar from './components/shared/InspectorShell';
+import SheetNavigation from './components/SheetNavigation';
 import InspectorTabs from './components/shared/InspectorTabs';
-import ModeToggle from './components/ModeToggle';
-import TopMenu from './top-menu/TopMenu';
+import TopMenu, { applyFontSize } from './top-menu/TopMenu';
+import ModeModal from './mode-modal/ModeModal';
+import AgentRunTab from './AgentRunTab';
 import HelpDialog from './help-dialog/HelpDialog';
 import { HELP_SECTIONS } from './helpContent';
+import RunObs from './components/RunObs';
 import VerifyMark from './components/VerifyMark.jsx';
 import { useThemeOptional } from './context/ThemeContext';
 import FlowDiagram from './components/FlowDiagram';
@@ -15,7 +18,6 @@ import { HiddenNotice, PromptDetail, ResourceDetail, TemplateDetail, ToolDetails
 import { fromDoorCounts, summarise } from './lib/catalog';
 import Json from './components/JsonPane';
 import TracePanel from './components/TracePanel';
-import RunObs from './components/RunObs';
 import { api } from './lib/api';
 
 const OUTPUT_TABS = [
@@ -33,8 +35,6 @@ const OUTPUT_TABS = [
 const RPC_HOT = ['method', 'name', 'uri', 'isError', 'code', 'message'];
 const RELAY_HOT = ['phase', 'direction', 'method', 'status'];
 
-const SIMULATED_BANNER = 'Mock mode. Sign-in, the MCP gateway, its tool list and every tool result run inside this app process. No sign-in, gateway or tool traffic leaves this machine (the page only fetches its fonts from Google Fonts). Tokens and client ids shown are mock-issued and labelled as mock.';
-const LIVE_BANNER = 'Requests go to the gateway URL you enter and to the sign-in server that gateway advertises. Sign-in and tool calls are real.';
 
 function coerceParam(raw, type) {
   if (raw === '') return undefined;
@@ -49,6 +49,16 @@ function coerceParam(raw, type) {
   return raw;
 }
 
+function readAndClearReturnPage() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('ai-gateway-client-page') || 'null');
+    sessionStorage.removeItem('ai-gateway-client-page');
+    return saved?.page === 'agent' && Date.now() - saved.at < 10 * 60 * 1000 ? 'agent' : null;
+  } catch {
+    return null;
+  }
+}
+
 function readAndClearAuthResult() {
   const params = new URLSearchParams(window.location.search);
   const auth = params.get('auth');
@@ -61,6 +71,28 @@ function readAndClearAuthResult() {
 export default function App() {
   const [state, setState] = useState(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [shelfUrl, setShelfUrl] = useState(null);
+  useEffect(() => { api.get('/api/shelf').then(({ ok, data }) => { if (ok) setShelfUrl(data?.shelfUrl || null); }); }, []);
+  const [pageTab, setPageTab] = useState(() => readAndClearReturnPage() || 'inspector');
+  const [fontSize, setFontSize] = useState('M');
+  const [headerMode, setHeaderMode] = useState(null);
+  const [present, setPresent] = useState(false);
+  useEffect(() => applyFontSize(fontSize), [fontSize]);
+  useEffect(() => {
+    document.body.classList.toggle('is-presenting', present);
+    document.querySelector('.inspector-shell-topbar')?.setAttribute('data-present', String(present));
+    return () => document.body.classList.remove('is-presenting');
+  }, [present]);
+  useEffect(() => {
+    const key = (event) => {
+      if (typeof event.key === 'string' && event.key.toLowerCase() === 'p' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.target.closest?.('[role="dialog"]')) {
+        if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) { event.preventDefault(); setPresent((value) => !value); }
+      }
+      if (event.key === 'Escape') setPresent(false);
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, []);
   const [banner, setBanner] = useState(null);
   const [doorUrlInput, setDoorUrlInput] = useState('');
   const [events, setEvents] = useState([]);
@@ -88,12 +120,16 @@ export default function App() {
   const [outputTab, setOutputTab] = useState('response');
   // Bumped after every action that talks to a door, so the What Privilege did tab reloads the newest exchanges.
   const [traceRev, setTraceRev] = useState(0);
+  const [agentTraceRev, setAgentTraceRev] = useState(0);
+  const [runOwnsCatalog, setRunOwnsCatalog] = useState(false);
   const [obsRun, setObsRun] = useState(null);
-  useEffect(() => { setTraceRev((n) => n + 1); }, [lastInvoke, lastTiming, catalog, probeResults]);
-  // Rule 27: the newest action's observability run id, read from the trace answer when the trace refreshes.
+  useEffect(() => { setTraceRev((n) => n + 1); }, [lastInvoke, lastTiming, probeResults]);
+  // Keep the Layers panel's record in step with the latest trace, including failures.
   useEffect(() => {
     let live = true;
-    api.get('/api/gateway/trace').then(({ ok, data }) => { if (live && ok && data?.obsRun) setObsRun(data.obsRun); });
+    api.get('/api/gateway/trace').then(({ ok, data }) => {
+      if (live && ok && data && 'obsRun' in data) setObsRun(data.obsRun);
+    });
     return () => { live = false; };
   }, [traceRev]);
 
@@ -121,15 +157,21 @@ export default function App() {
   }, []);
 
   // Loads tools, resources, templates and prompts for the door the caller says is active.
-  const loadCatalog = useCallback(async (door) => {
+  const loadCatalog = useCallback(async (door, { refreshAgent = false } = {}) => {
     setCatalogLoading(true);
     setCatalogError(null);
     const { data, ok } = await api.get('/api/gateway/catalog');
     setCatalogLoading(false);
     if (!ok) {
+      const error = data?.error || 'Failed to load.';
       setCatalog(null);
-      setCatalogError(data?.error || 'Failed to load.');
-      return;
+      setCatalogError(error);
+      setTraceRev((n) => n + 1);
+      if (refreshAgent) {
+        setBanner({ message: error });
+        setAgentTraceRev((n) => n + 1);
+      }
+      return { ok: false, error };
     }
     setCatalog(data);
     setDoorSummaries((prev) => ({ ...prev, [door]: summarise(data) }));
@@ -137,6 +179,12 @@ export default function App() {
       const names = (key) => (data.lists?.[key]?.hidden || []).map((h) => h.name || h.uri);
       setHiddenSeen({ tools: names('tools'), resources: names('resources'), prompts: names('prompts') });
     }
+    // The Inspector always follows the latest catalog outcome. An explicit Run
+    // owns its own read; an initial/OAuth-return load refreshes after the action
+    // settles so its first (possibly in-flight) read cannot leave Agent run empty.
+    setTraceRev((n) => n + 1);
+    if (refreshAgent) setAgentTraceRev((n) => n + 1);
+    return { ok: true };
   }, []);
 
   useEffect(() => {
@@ -145,14 +193,18 @@ export default function App() {
       const data = await loadState();
       if (result?.auth === 'success') {
         setBanner(null);
-        if (data?.oauth?.authenticated) loadCatalog(data.gatewayMode);
+        if (data?.oauth?.authenticated) loadCatalog(data.gatewayMode, { refreshAgent: true });
       } else if (result?.auth === 'error') {
         setBanner({ message: `Sign-in failed: ${result.reason || 'unknown error'}` });
       } else if (data?.oauth?.authenticated) {
-        loadCatalog(data.gatewayMode);
+        loadCatalog(data.gatewayMode, { refreshAgent: true });
       }
     })();
   }, [loadState, loadCatalog]);
+
+  useEffect(() => {
+    api.get('/api/gateway/mode').then(({ ok, data }) => { if (ok) setHeaderMode(data); });
+  }, [state?.mode?.current]);
 
   useEffect(() => {
     const es = new EventSource('/api/gateway/events');
@@ -180,16 +232,22 @@ export default function App() {
       await api.post('/api/gateway/config', { gatewayMode: state.gatewayMode, mcpUrl: doorUrlInput });
     }
     const { data, ok } = await api.post('/api/gateway/auth/start', { returnTo: '/' });
-    if (!ok) { setBanner({ message: data?.error || 'Failed to start sign-in.' }); return; }
+    if (!ok) { setBanner({ message: data?.error || 'Failed to start sign-in.' }); return null; }
     // An open Direct-mode server has no OAuth: nothing to sign in to, and no redirect reloads the page,
     // so refresh the state and list the tools here.
     if (data.open) {
       const next = await loadState();
-      if (next?.oauth?.authenticated) await loadCatalog(next.gatewayMode);
-      return;
+      if (next?.oauth?.authenticated) return loadCatalog(next.gatewayMode);
+      return true;
+    }
+    // The gateway sanitizer deliberately removes URL hashes. Keep the selected lab view only in this tab,
+    // only for this short-lived OAuth round trip, without adding it to the server's redirect state.
+    if (pageTab === 'agent') {
+      try { sessionStorage.setItem('ai-gateway-client-page', JSON.stringify({ page: 'agent', at: Date.now() })); } catch { /* Sign-in still proceeds. */ }
     }
     window.location.href = data.authUrl;
-  }, [doorUrlInput, state, loadState, loadCatalog]);
+    return null;
+  }, [doorUrlInput, state, loadState, loadCatalog, pageTab]);
 
   const signOut = useCallback(async () => {
     await api.post('/api/gateway/auth/logout');
@@ -203,6 +261,8 @@ export default function App() {
     setBanner(ok ? { message: 'Reset: the relay is cleared — sessions, tokens and the relay log start over.' } : { message: data?.message || 'Reset failed.' });
     await loadState();
     clearCatalog();
+    setTraceRev((n) => n + 1);
+    setAgentTraceRev((n) => n + 1);
   }, [loadState, clearCatalog]);
 
   // The catalog item the user picked, and the tool the existing argument form is built from.
@@ -300,6 +360,8 @@ export default function App() {
     setDoorSummaries({});
     setHiddenSeen({ tools: [], resources: [], prompts: [] });
     await loadState();
+    setTraceRev((n) => n + 1);
+    setAgentTraceRev((n) => n + 1);
   }, [loadState, clearCatalog]);
 
   const connectConsole = useCallback(async () => {
@@ -356,18 +418,26 @@ export default function App() {
   }
   const directPreset = (state.presets || []).find((p) => p.mode === 'direct');
 
-  const pageBanner = (
+  const pageNotices = (
     <>
-  <p className={isMock ? 'banner banner--simulated' : 'banner banner--live'} role="status">
-    <strong>{isMock ? 'Simulated: ' : 'Real: '}</strong>{isMock ? SIMULATED_BANNER : LIVE_BANNER}
-  </p>
-  {modeConfirm && (
-    <div className="page-banner">
-      Switch to Live? It contacts the gateway URL you enter and the sign-in server it advertises, with real sign-in.
-      <button type="button" className="btn" onClick={() => changeMode('live', true)}>Switch to live</button>
-      <button type="button" className="btn" onClick={() => setModeConfirm(false)}>Stay in mock</button>
-    </div>
-  )}
+      {modeConfirm && (
+        <div className="page-notice">
+          Switch to Live? It contacts the gateway URL you enter and the sign-in server it advertises, with real sign-in.
+          <button type="button" className="btn" onClick={() => changeMode('live', true)}>Switch to live</button>
+          <button type="button" className="btn" onClick={() => setModeConfirm(false)}>Stay in mock</button>
+        </div>
+      )}
+      {banner && (
+        <div className="page-notice">
+          {banner.message}
+          <button type="button" className="btn" onClick={() => setBanner(null)}>Dismiss</button>
+        </div>
+      )}
+    </>
+  );
+
+  const toolsBanner = (
+    <>
   <div className="source-bar">
     <select
       aria-label="MCP server preset"
@@ -415,15 +485,9 @@ export default function App() {
     </div>
   )}
   {probeResults && (
-    <div className="page-banner">
+    <div className="page-notice">
       Probe: {probeResults.map((r) => `${new URL(r.url).pathname.split('/')[1]} → ${r.ok ? `${r.tools} tools` : `denied (${r.status})`}`).join(' · ')}
       <button type="button" className="btn" onClick={() => setProbeResults(null)}>Dismiss</button>
-    </div>
-  )}
-  {banner && (
-    <div className="page-banner">
-      {banner.message}
-      <button type="button" className="btn" onClick={() => setBanner(null)}>Dismiss</button>
     </div>
   )}
 
@@ -514,12 +578,12 @@ export default function App() {
       <InspectorTabs tabs={OUTPUT_TABS} activeKey={outputTab} onChange={setOutputTab} />
       {outputTab === 'talk' ? (
         <TalkTrackPanel />
+      ) : outputTab === 'obs' ? (
+        <RunObs runId={obsRun} source={isMock ? 'mock' : 'real'} />
       ) : outputTab === 'flow' ? (
         <FlowDiagram name="auth-code-pkce" />
       ) : outputTab === 'trace' ? (
         <TracePanel source={isMock ? 'mock' : 'real'} refreshKey={traceRev} />
-      ) : outputTab === 'obs' ? (
-        <RunObs runId={obsRun} source={isMock ? 'mock' : 'real'} />
       ) : outputTab === 'log' ? (
         <div className="relay-log">
           {events.length === 0 && <div className="tool-tree__empty">No relay activity yet.</div>}
@@ -543,28 +607,58 @@ export default function App() {
     </div>
   );
 
+  const navigation = <>
+    <button type="button" aria-current={pageTab === 'agent' ? 'page' : undefined} onClick={() => setPageTab('agent')}>Agent run</button>
+    <button type="button" aria-current={pageTab === 'inspector' ? 'page' : undefined} onClick={() => setPageTab('inspector')}>Tools</button>
+  </>;
+
   return (
     <>
-    <InspectorShell
+    <ModeModal mode={isMock ? 'mock' : 'real'} storageKey="ai-gateway-client-mode" lines={{
+      mock: 'Sign-in, the gateway and tool results are simulated locally. No sign-in, gateway or tool traffic leaves this server; the page may load its fonts from Google Fonts.',
+      real: `Requests go to the gateway URL ${state.config.mcpUrl || 'you enter'} and to the sign-in server that gateway advertises. Sign-in and tool calls are real.`,
+    }} />
+    <ShellBar
       title="Agent Privilege Client"
       statusOn={state.oauth.authenticated}
       statusText={doorLabel}
       actions={
         <TopMenu
-          mode={{ value: state.mode?.current === 'live' ? 'real' : 'mock', realAvailable: state.mode?.realAvailable !== false, onChange: (m) => changeMode(m === 'real' ? 'live' : m) }}
+          mode={{ value: isMock ? 'mock' : 'real', realAvailable: headerMode?.realAvailable === true, realHint: 'Real needs a configured gateway host. Mock keeps working.', onChange: (m) => changeMode(m === 'real' ? 'live' : m) }}
           theme={{ value: theme, onChange: setTheme }}
-          talkTrack={{ active: outputTab === 'talk', onToggle: () => setOutputTab('talk') }}
+          fontSize={{ value: fontSize, onChange: setFontSize }}
+          present={{ active: present, onToggle: () => setPresent((value) => !value) }}
+          shelfUrl={shelfUrl}
+          extra={<VerifyMark id="ai-gateway-client" />}
+          talkTrack={{ active: pageTab === 'inspector' ? outputTab === 'talk' : false, onToggle: () => { setPageTab('inspector'); setOutputTab('talk'); } }}
           help={{ onClick: () => setHelpOpen(true), title: 'What this lab is, and what is simulated' }}
-          version={state.mode?.version || null}
+          version={headerMode?.version || null}
           onReset={reset}
         >
-          <VerifyMark id="ai-gateway-client" />
+          <SheetNavigation sheetOnly>{navigation}</SheetNavigation>
         </TopMenu>
       }
-      left={left}
-      middle={middle}
-      right={right}
-      banner={pageBanner}
+      left={pageTab === 'inspector' ? left : null}
+      middle={pageTab === 'agent'
+        ? <AgentRunTab authenticated={state.oauth.authenticated} busy={busy || catalogLoading} backgroundBusy={busy || (catalogLoading && !runOwnsCatalog)} refreshKey={agentTraceRev} source={isMock ? 'mock' : 'real'} onRun={async () => {
+          setRunOwnsCatalog(true);
+          let result;
+          try {
+            result = !state.oauth.authenticated ? await signIn() : await loadCatalog(gatewayMode);
+          } finally {
+            setRunOwnsCatalog(false);
+          }
+          if (result && typeof result === 'object') {
+            if (!result.ok) setBanner({ message: result.error });
+            return result.ok;
+          }
+          return result;
+        }} />
+        : middle}
+      right={pageTab === 'inspector' ? right : null}
+      banner={pageTab === 'inspector' ? <>{pageNotices}{toolsBanner}</> : pageNotices}
+      hideThemeToggle
+      navigation={navigation}
     />
     <HelpDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} sections={HELP_SECTIONS} docsUrl="https://github.com/curtismu7/ai-gateway-client-LAB#readme" />
     </>

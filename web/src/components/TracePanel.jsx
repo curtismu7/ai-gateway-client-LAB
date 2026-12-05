@@ -1,7 +1,7 @@
 // "What Privilege did" (rule 25): the shared GatewayTrace, fed by GET /api/gateway/trace (the newest action's exchanges, redacted
 // on the server when they were recorded). The panel is vendored byte for byte in ../gateway-trace; only this glue is the lab's.
 import React, { useEffect, useState } from 'react';
-import GatewayTrace from '../gateway-trace/GatewayTrace';
+import GatewayTrace from '../gateway-trace/GatewayTrace.jsx';
 import { api } from '../lib/api';
 
 // The panel's default sentence says every request went to the Privilege gateway. On the Direct door that is not true, so say so.

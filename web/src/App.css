@@ -9,13 +9,15 @@
   --th-text: var(--text);
   --th-text-muted: var(--muted);
   --th-text-invert: var(--on-accent);
-  --font-size-3xs: 10px;
-  --font-size-2xs: 11px;
-  --font-size-xs: 12px;
-  --font-size-sm: 13px;
-  --font-size-base: 14px;
-  --font-size-body: 14px;
+  --font-size-3xs: var(--fs-xs);
+  --font-size-2xs: var(--fs-xs);
+  --font-size-xs: var(--fs-sm);
+  --font-size-sm: var(--fs-md);
+  --font-size-base: var(--fs-md);
+  --font-size-body: var(--fs-md);
 }
+
+html { font-size: var(--fs, 16px); }
 
 body {
   margin: 0;
@@ -46,7 +48,7 @@ body {
 }
 .btn:hover { background: var(--th-bg-hover); }
 .btn:disabled { opacity: 0.75; cursor: not-allowed; }
-.btn--danger { border-color: var(--accent); color: var(--accent); }
+.btn--danger { border-color: var(--danger-text); color: var(--danger-text); }
 
 select, input, textarea {
   font-size: var(--font-size-xs);
@@ -69,14 +71,14 @@ input.wide, select.wide { min-width: 260px; }
   border-bottom: 1px solid var(--th-border);
 }
 
-.page-banner {
+.page-notice {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 8px 20px;
   background: var(--accent-soft);
   color: var(--text);
-  border-left: 4px solid var(--accent);
+  border: 1px solid var(--accent);
   font-size: var(--font-size-xs);
 }
 
@@ -171,18 +173,99 @@ input.wide, select.wide { min-width: 260px; }
   background: var(--accent-soft);
 }
 
-/* Phone width: the topbar wraps so the mode toggle and theme toggle stay on screen. */
+/* Agent run is the sole child of the inspector frame: use its native two-column layout. */
+.inspector-shell-grid--embedded > .inspector-shell-col-middle:only-child {
+  grid-column: 1 / -1;
+  min-width: 0;
+  height: auto;
+}
+.inspector-shell-grid--embedded > .inspector-shell-col-middle:only-child > .work {
+  max-width: 2200px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 16px;
+}
+.inspector-shell-topbar { container-type: inline-size; container-name: shell; }
+.inspector-shell-grid--single { grid-template-columns: minmax(0, 1fr); }
+.inspector-shell-grid--single > .inspector-shell-col-middle:only-child {
+  grid-column: 1 / -1;
+  min-width: 0;
+  height: auto;
+  overflow: auto;
+}
+.inspector-shell-topbar { flex-wrap: nowrap; }
+.inspector-shell-topbar__right { flex: 0 1 auto; min-width: 0; justify-content: flex-end; }
+.inspector-shell-topbar__right .top-menu { width: 100%; padding-left: 0; }
+.inspector-shell-topbar__right .top-menu__row { justify-content: flex-end; flex-wrap: nowrap; }
+/* Keep the two mode choices side by side at every shared text size. */
+.inspector-shell-topbar .top-menu__row > .seg { flex-wrap: nowrap; }
+.inspector-shell-topbar > h1,
+.inspector-shell-topbar__status,
+.inspector-shell-topbar__btn,
+.shell-nav--desktop button { white-space: nowrap; }
+.inspector-shell-topbar__status { min-width: 0; color: var(--on-box); }
+@container shell (max-width: 1400px) {
+  .inspector-shell-topbar__status { display: none; }
+}
+@container shell (max-width: 1100px) {
+  .inspector-shell-topbar > .inspector-shell-topbar__btn { display: none; }
+}
+.shell-nav {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-right: auto;
+}
+.shell-nav button {
+  color: var(--on-box);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  padding: 7px 10px;
+  font-size: var(--fs-sm);
+}
+.shell-nav button[aria-current="page"] {
+  border-color: var(--on-box);
+  box-shadow: inset 0 -3px 0 var(--on-box-line);
+  font-weight: var(--w-bold);
+}
+
+/* Phone width: TopMenu's own container query replaces this bar with one menu sheet. */
 @media (max-width: 600px) {
-  .inspector-shell-topbar {
-    flex-wrap: wrap;
-    padding: 10px 16px;
+  .inspector-shell-topbar { padding: 5px 16px; flex-wrap: nowrap; gap: 10px; }
+  .inspector-shell-topbar > h1 {
+    font-size: var(--fs-md);
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
-  .inspector-shell-topbar__right {
-    margin-left: 0;
-    flex-wrap: wrap;
-    width: 100%;
-  }
+  .inspector-shell-topbar__status,
+  .inspector-shell-topbar > .shell-nav,
+  .inspector-shell-topbar__right .top-menu__extra { display: none; }
+  .inspector-shell-topbar__right { flex: none; width: auto; margin-left: auto; }
+  .inspector-shell-topbar__right .top-menu { width: auto; padding-left: 0; }
+  .inspector-shell-topbar__right .top-menu__row { flex-wrap: nowrap; }
+  .source-bar { padding: 10px 16px; align-items: stretch; }
+  .source-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .source-bar select, .source-bar input { min-width: 0; width: 100%; max-width: 100%; }
+  .source-bar button { flex: 1 1 auto; }
+  .catalog-bar__sample { flex-basis: 100%; }
+  .catalog-bar__select { flex: 1 1 0; width: 0; }
+  .tool-output { min-width: 0; }
+  .inspector-shell-output-tabs { display: flex; flex-direction: row; flex-wrap: nowrap; overflow-x: auto; max-width: 100%; }
+  .inspector-shell-output-tab { flex: none; }
+  body.is-presenting .inspector-shell-page > main { max-width: none; }
+}
+.top-menu__sheet-nav { display: none; }
+@container shell (max-width: 599px) {
+  .shell-nav--desktop { display: none; }
+  .shell-bar .sheet .top-menu__sheet-nav { display: block; }
+  .shell-bar .sheet .shell-nav { display: grid; margin-right: 0; }
+  .shell-bar .sheet .shell-nav button { color: var(--text); border-color: var(--border); text-align: left; }
+  .shell-bar .sheet .shell-nav button[aria-current="page"] { background: var(--surface-2); border-color: var(--border); box-shadow: inset 0 -3px 0 var(--accent-line); }
 }
 
 .talk { max-width: 52rem; }
-.talk__step { padding-left: 8px; border-left: 3px solid var(--accent); }
+.talk__step { padding: 8px; border: 1px solid var(--accent); border-radius: var(--r-sm); }

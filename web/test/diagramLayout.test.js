@@ -78,9 +78,8 @@ test('the panel is never wider than its column', () => {
 test('the shell stacks its columns at the 900px breakpoint, in the script and in the stylesheet', () => {
   const jsx = read('../src/components/shared/InspectorShell.jsx');
   const shellCss = read('../src/components/shared/InspectorShell.css');
-  const app = read('../src/App.jsx');
   assert.match(jsx, /NARROW_QUERY = '\(max-width: 900px\)'/);
   assert.match(shellCss, /@media \(max-width: 900px\)\s*\{\s*\.inspector-shell-grid--narrow/);
-  assert.match(app, /matchMedia\('\(max-width: 900px\)'\)/);
-  assert.doesNotMatch(jsx + shellCss + app, /768px/);
+  assert.match(jsx, /matchMedia\(NARROW_QUERY\)/);
+  assert.doesNotMatch(jsx + shellCss, /768px/);
 });
