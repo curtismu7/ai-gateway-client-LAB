@@ -1,18 +1,22 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
+const gatewayState = (authenticated) => ({ mode: { current: 'mock' }, gatewayMode: 'privilege', config: { mcpUrl: 'https://mock-gateway.invalid/opensearch' }, gatewayConfigs: {}, oauth: { authenticated }, presets: [], mockSample: 'standard' });
+
 vi.mock('../lib/api', () => ({ api: {
   get: vi.fn(async (path) => path === '/api/gateway/mode'
     ? { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false, realHint: 'Owner-run only' } }
     : path === '/api/gateway/state'
-    ? { ok: true, data: { mode: { current: 'mock' }, gatewayMode: 'privilege', config: { mcpUrl: 'https://mock-gateway.invalid/opensearch' }, gatewayConfigs: {}, oauth: { authenticated: false }, presets: [], mockSample: 'standard' } }
+    ? { ok: true, data: gatewayState(globalThis.__authenticated === true) }
     : path === '/api/shelf'
       ? { ok: true, data: { shelfUrl: 'https://local.ping-devops.com:8443/demo-shelf' } }
+      : path === '/api/gateway/catalog'
+        ? { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } }
       : { ok: true, data: { action: null, exchanges: [], obsRun: 'act-0001' } }),
   post: vi.fn(async () => ({ ok: true, data: {} })),
   put: vi.fn(), del: vi.fn(),
@@ -21,7 +25,7 @@ vi.mock('../lib/api', () => ({ api: {
 vi.mock('../top-menu/TopMenu.jsx', async () => {
   const actual = await vi.importActual('../top-menu/TopMenu.jsx');
   const TopMenu = actual.default;
-  return { ...actual, default: (props) => { globalThis.__topMenuMode = props.mode; return <TopMenu {...props} />; } };
+  return { ...actual, default: (props) => { globalThis.__topMenuMode = props.mode; globalThis.__topMenuHelp = props.help; return <TopMenu {...props} />; } };
 });
 
 vi.mock('../components/TalkTrackPanel.jsx', () => ({ default: () => <div data-testid="talk-track-list">Run the gateway flow.</div> }));
@@ -31,12 +35,44 @@ vi.mock('../help-dialog/HelpDialog.jsx', () => ({ default: ({ isOpen, onClose })
   : null }));
 
 import App from '../App.jsx';
+import { api } from '../lib/api.js';
 import ModeModal from '../mode-modal/ModeModal.jsx';
 import { ThemeProvider } from '../context/ThemeContext.jsx';
+
+function resetBrowserUrl() {
+  const url = new URL(window.location.href);
+  if (url.origin === 'http://localhost:3000') window.history.replaceState({}, '', '/');
+  else {
+    delete window.location;
+    window.location = new URL('http://localhost:3000/');
+  }
+}
+
+function restoreHistoryOnFirstCleanup() {
+  vi.spyOn(window.history, 'replaceState').mockImplementation((data, unused, url) => {
+    window.history.replaceState.mockRestore();
+    window.history.replaceState(data, unused, url);
+  });
+}
 
 describe('final UI integration contract', () => {
   beforeEach(() => {
     sessionStorage.clear(); localStorage.clear(); window.__modeSeen = undefined;
+    vi.clearAllMocks();
+    vi.restoreAllMocks();
+    api.get.mockImplementation(async (path) => path === '/api/gateway/mode'
+      ? { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false, realHint: 'Owner-run only' } }
+      : path === '/api/gateway/state'
+      ? { ok: true, data: gatewayState(globalThis.__authenticated === true) }
+      : path === '/api/shelf'
+        ? { ok: true, data: { shelfUrl: 'https://local.ping-devops.com:8443/demo-shelf' } }
+        : path === '/api/gateway/catalog'
+          ? { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } }
+          : { ok: true, data: { action: null, exchanges: [] } });
+    api.post.mockResolvedValue({ ok: true, data: {} });
+    resetBrowserUrl();
+    globalThis.__authenticated = false;
+    delete globalThis.__topMenuHelp;
     vi.stubGlobal('EventSource', class { close() {} addEventListener() {} });
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   });
@@ -58,6 +94,12 @@ describe('final UI integration contract', () => {
     await waitFor(() => expect(screen.getByTestId('evtab-sequence')).toHaveAttribute('aria-pressed', 'true'));
     // TopMenu repeats its children in its phone sheet. Only that copy invokes the canonical Menu close control.
     fireEvent.click(screen.getByTestId('menu-button'));
+    expect(screen.getByTestId('menu-button')).toHaveAttribute('aria-expanded', 'true');
+    expect(document.querySelector('.shell-bar .sheet .top-menu__sheet-nav')).not.toHaveAttribute('aria-hidden');
+    const sheetNav = within(document.querySelector('.shell-bar .sheet .top-menu__sheet-nav'));
+    expect(sheetNav.getByRole('button', { name: 'Agent run', exact: true })).toBeVisible();
+    expect(sheetNav.getByRole('button', { name: 'Tools', exact: true })).toBeVisible();
+    expect(sheetNav.getByRole('navigation', { name: 'Lab views', exact: true })).toBeInTheDocument();
     const menuClose = vi.spyOn(HTMLButtonElement.prototype, 'click').mockImplementation(function () {
       if (this.dataset.testid !== 'menu-button') HTMLElement.prototype.click.call(this);
     });
@@ -78,13 +120,15 @@ describe('final UI integration contract', () => {
     expect(readFileSync(resolve(repo, 'web/src/standalone-ui.css'), 'utf8')).toContain('--fs-sm: 0.875rem');
     expect(readFileSync(resolve(repo, 'web/src/App.css'), 'utf8')).toContain('--font-size-xs: var(--fs-sm)');
     expect(readFileSync(resolve(repo, 'web/src/App.css'), 'utf8')).not.toMatch(/border(?:-left|-right):\s*[2-9]px/);
+    expect(readFileSync(resolve(repo, 'web/src/App.jsx'), 'utf8')).not.toMatch(/^\+/m);
   });
 
-  it('retains main Help and Layers features in the converted Agent-run shell', async () => {
+  it('retains main Layers and Help dialog features in the converted Agent-run shell', async () => {
     render(<ThemeProvider><App /></ThemeProvider>);
     await screen.findByTestId('mode-modal-ok');
     fireEvent.click(document.querySelector('.shell-bar button.help-btn'));
     expect(await screen.findByRole('dialog', { name: 'Help' })).toBeInTheDocument();
+    expect(globalThis.__topMenuHelp.href).toBeUndefined();
     fireEvent.click(screen.getByRole('button', { name: 'Close help' }));
     fireEvent.click(document.querySelector('.shell-nav--desktop button'));
     await screen.findByTestId('evtab-sequence');
@@ -92,6 +136,338 @@ describe('final UI integration contract', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Layers' }));
     expect(await screen.findByTestId('run-obs')).toHaveTextContent('act-0001:mock');
     expect(screen.getByRole('tab', { name: 'Flow' })).toBeInTheDocument();
+  });
+
+  it('ignores keyless shortcut events and keeps Help on the Guide item', async () => {
+    render(<ThemeProvider><App /></ThemeProvider>);
+    expect(await screen.findByTestId('help-link')).toBeInTheDocument();
+    const errors = vi.fn();
+    window.addEventListener('error', errors);
+    fireEvent(document, new Event('keydown', { bubbles: true }));
+    expect(errors).not.toHaveBeenCalled();
+    window.removeEventListener('error', errors);
+    expect(globalThis.__topMenuHelp.href).toBeUndefined();
+    expect(globalThis.__topMenuHelp.onClick).toBeTypeOf('function');
+  });
+
+  it('never labels Live as Mock while the separate header metadata request is pending or failed', async () => {
+    let finishHeader;
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: { ...gatewayState(false), mode: { current: 'live' } } };
+      if (path === '/api/gateway/mode') {
+        if (!finishHeader) return new Promise((resolve) => { finishHeader = () => resolve({ ok: true, data: { realAvailable: true, version: '1.0.0' } }); });
+        return { ok: false, data: null };
+      }
+      if (path === '/api/shelf') return { ok: true, data: {} };
+      return { ok: true, data: { action: null, exchanges: [] } };
+    });
+    const page = render(<ThemeProvider><App /></ThemeProvider>);
+    await waitFor(() => expect(screen.getByTestId('mode-real')).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.getByRole('dialog')).toHaveTextContent('REAL');
+    await act(async () => { finishHeader(); await Promise.resolve(); });
+    await waitFor(() => expect(globalThis.__topMenuMode).toMatchObject({ value: 'real', realAvailable: true }));
+    page.unmount();
+    api.get.mockImplementation(async (path) => path === '/api/gateway/state'
+      ? { ok: true, data: { ...gatewayState(false), mode: { current: 'live' } } }
+      : path === '/api/gateway/mode' ? { ok: false, data: null }
+        : path === '/api/shelf' ? { ok: true, data: {} }
+          : { ok: true, data: { action: null, exchanges: [] } });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    await waitFor(() => expect(screen.getByTestId('mode-real')).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.getByTestId('mode-mock')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('mode-modal')).toHaveAttribute('data-mode', 'real');
+  });
+
+  it('reloads a partial Tools-owned catalog after returning to Agent run', async () => {
+    globalThis.__authenticated = true;
+    let finishCatalog;
+    let complete = false;
+    let refreshing = false;
+    let finishSettledTrace;
+    let settleTrace = false;
+    const exchange = (step, status, error) => ({ step, title: `Recorded hop ${step}`, status, door: 'privilege', trace: { request: {}, response: { status, headers: {}, body: { error } }, decisions: [] } });
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: {} };
+      if (path === '/api/gateway/catalog') {
+        if (!refreshing) return { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } };
+        return new Promise((resolve) => {
+          finishCatalog = () => { complete = true; resolve({ ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } }); };
+        });
+      }
+      if (path === '/api/gateway/trace') {
+        if (settleTrace) return new Promise((resolve) => {
+          finishSettledTrace = () => resolve({ ok: true, data: { action: { id: 11, label: 'Catalog' }, exchanges: [exchange(1, 200, null), exchange(2, 403, 'late refusal')] } });
+        });
+        return { ok: true, data: { action: { id: 11, label: 'Catalog' }, exchanges: [exchange(1, 200, null)] } };
+      }
+      return { ok: true, data: {} };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    await screen.findByRole('button', { name: 'Refresh', exact: true });
+    await screen.findByText('This server has no tools.');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled());
+    refreshing = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
+    await waitFor(() => expect(finishCatalog).toBeTypeOf('function'));
+    fireEvent.click(document.querySelector('.shell-nav--desktop button'));
+    await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('1 of 1 hops'));
+    expect(screen.queryByTestId('verdict-banner')).toBeNull();
+    expect(api.get.mock.calls.filter(([path]) => path === '/api/gateway/trace')).toHaveLength(1);
+    settleTrace = true;
+    await act(async () => { finishCatalog(); await Promise.resolve(); });
+    await waitFor(() => expect(finishSettledTrace).toBeTypeOf('function'));
+    await act(async () => { finishSettledTrace(); await Promise.resolve(); });
+    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('REFUSED');
+    expect(screen.getByTestId('evidence-count')).toHaveTextContent('2 of 2 hops');
+    fireEvent.click(screen.getByTestId('row-2'));
+    expect(await screen.findByTestId('step-detail')).toHaveTextContent('late refusal');
+  });
+
+  it('shows Agent-run sign-in and Reset feedback while preserving the selected page across OAuth', async () => {
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    fireEvent.click(document.querySelector('.shell-nav--desktop button'));
+    await screen.findByTestId('composer-run');
+    await waitFor(() => expect(screen.getByTestId('composer-run')).not.toHaveAttribute('aria-disabled'));
+    api.post.mockResolvedValueOnce({ ok: false, data: { error: 'Sign-in unavailable for this test.' } });
+    fireEvent.click(screen.getByTestId('composer-run'));
+    expect(await screen.findByText('Sign-in unavailable for this test.')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/');
+    expect(api.post).toHaveBeenLastCalledWith('/api/gateway/auth/start', { returnTo: '/' });
+    expect(screen.getByTestId('composer-run')).toBeInTheDocument();
+    expect(screen.getByTestId('evidence-count')).toHaveTextContent('nothing run yet');
+    expect(screen.getByTestId('agent-status')).toHaveTextContent('Ready');
+    await waitFor(() => expect(screen.getByTestId('composer-run')).toBeEnabled());
+
+    api.post.mockResolvedValueOnce({ ok: true, data: { authUrl: 'https://mock-gateway.invalid/authorize' } });
+    await act(async () => {
+      vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, href: '' });
+      fireEvent.click(screen.getByTestId('composer-run'));
+      await Promise.resolve();
+    });
+    expect(window.location.href).toBe('https://mock-gateway.invalid/authorize');
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('ai-gateway-client-page') || '{}').page).toBe('agent'));
+    expect(api.post).toHaveBeenLastCalledWith('/api/gateway/auth/start', { returnTo: '/' });
+
+    fireEvent.click(screen.getByTestId('reset'));
+    await waitFor(() => expect(screen.getByText(/Reset: the relay is cleared/)).toBeInTheDocument());
+    expect(screen.getByTestId('composer-run')).toBeInTheDocument();
+  });
+
+  it('reports a failed gateway catalog read on Agent run without restoring the old action', async () => {
+    globalThis.__authenticated = true;
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/catalog') return api.get.mock.calls.filter(([call]) => call === path).length === 1
+        ? { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } }
+        : { ok: false, data: { error: 'Sign in to list the tools.' } };
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: { shelfUrl: 'https://local.ping-devops.com:8443/demo-shelf' } };
+      if (path === '/api/gateway/trace') return { ok: true, data: { action: { id: 'earlier' }, exchanges: [{ step: 1, title: 'Privilege: tools/list', status: 403, door: 'privilege', trace: { request: { method: 'POST', url: 'https://mock-gateway.invalid/mcp', headers: {}, body: { method: 'tools/list' } }, response: { status: 403, headers: {}, body: { error: 'older refusal' } }, decisions: [] } }] } };
+      return { ok: true, data: {} };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    await screen.findByText('This server has no tools.');
+    fireEvent.click(document.querySelector('.shell-nav--desktop button'));
+    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('REFUSED');
+    fireEvent.click(await screen.findByTestId('composer-run'));
+    expect(await screen.findByText('Sign in to list the tools.')).toBeInTheDocument();
+    await waitFor(() => expect(api.get.mock.calls.filter(([path]) => path === '/api/gateway/trace')).toHaveLength(2));
+    expect(screen.getByTestId('evidence-count')).toHaveTextContent('nothing run yet');
+    expect(screen.queryByTestId('verdict-banner')).toBeNull();
+  });
+
+  it('does not restore older evidence after a late catalog failure follows a successful load', async () => {
+    globalThis.__authenticated = true;
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: { shelfUrl: 'https://local.ping-devops.com:8443/demo-shelf' } };
+      if (path === '/api/gateway/catalog') return api.get.mock.calls.filter(([call]) => call === path).length === 1
+        ? { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } }
+        : { ok: false, status: 401, data: { error: 'Not authenticated.' } };
+      if (path === '/api/gateway/trace') return { ok: true, data: { action: { id: 'earlier' }, exchanges: [{ step: 1, title: 'Privilege: tools/list', status: 403, door: 'privilege', trace: { request: { method: 'POST', url: 'https://mock-gateway.invalid/mcp', headers: {}, body: { method: 'tools/list' } }, response: { status: 403, headers: {}, body: { error: 'older refusal' } }, decisions: [] } }] } };
+      return { ok: true, data: {} };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    await screen.findByText('This server has no tools.');
+    fireEvent.click(document.querySelector('.shell-nav--desktop button'));
+    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('REFUSED');
+    fireEvent.click(await screen.findByTestId('composer-run'));
+    expect(await screen.findByText('Not authenticated.')).toBeInTheDocument();
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByTestId('evidence-count')).toHaveTextContent('nothing run yet');
+    expect(screen.queryByTestId('verdict-banner')).toBeNull();
+  });
+
+  it('loads the completed catalog exchanges after a successful OAuth return to Agent run', async () => {
+    window.history.replaceState({}, '', '/?auth=success');
+    restoreHistoryOnFirstCleanup();
+    sessionStorage.setItem('ai-gateway-client-page', JSON.stringify({ page: 'agent', at: Date.now() }));
+    globalThis.__authenticated = true;
+    let catalogComplete = false;
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: { shelfUrl: 'https://local.ping-devops.com:8443/demo-shelf' } };
+      if (path === '/api/gateway/catalog') {
+        catalogComplete = true;
+        return { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } };
+      }
+      if (path === '/api/gateway/trace') return { ok: true, data: catalogComplete
+        ? { action: { id: 4, label: 'Catalog' }, exchanges: [{ step: 1, title: 'Privilege: tools/list', status: 200, door: 'privilege', trace: { request: {}, response: { status: 200, headers: {}, body: {} }, decisions: [] } }] }
+        : { action: { id: 4, label: 'Catalog' }, exchanges: [] } };
+      return { ok: true, data: {} };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('ALLOWED');
+    expect(screen.getByTestId('evidence-count')).toHaveTextContent('1 of 1 hops');
+    expect(screen.getByTestId('agent-status')).not.toHaveTextContent('The gateway answered.');
+    fireEvent.click(await screen.findByTestId('row-1'));
+    expect(await screen.findByTestId('step-detail')).toBeInTheDocument();
+  });
+
+  it('continues revealing a partial OAuth-return action after the catalog settles', async () => {
+    window.history.replaceState({}, '', '/?auth=success');
+    restoreHistoryOnFirstCleanup();
+    sessionStorage.setItem('ai-gateway-client-page', JSON.stringify({ page: 'agent', at: Date.now() }));
+    globalThis.__authenticated = true;
+    let catalogComplete = false;
+    const exchange = (step, status, error) => ({ step, title: `Recorded hop ${step}`, status, door: 'privilege', trace: { request: {}, response: { status, headers: {}, body: { error } }, decisions: [] } });
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: { shelfUrl: 'https://local.ping-devops.com:8443/demo-shelf' } };
+      if (path === '/api/gateway/catalog') {
+        catalogComplete = true;
+        return { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } };
+      }
+      if (path === '/api/gateway/trace') return { ok: true, data: { action: { id: 5, label: 'Catalog' }, exchanges: catalogComplete
+        ? [exchange(1, 200, null), exchange(2, 403, 'new refusal')]
+        : [exchange(1, 200, null)] } };
+      return { ok: true, data: {} };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('REFUSED');
+    expect(screen.getByTestId('evidence-count')).toHaveTextContent('2 of 2 hops');
+    fireEvent.click(await screen.findByTestId('row-2'));
+    expect(await screen.findByTestId('step-detail')).toHaveTextContent('new refusal');
+  });
+
+  it('reports an OAuth-return catalog failure and loads the complete refusal on Agent run', async () => {
+    window.history.replaceState({}, '', '/?auth=success');
+    restoreHistoryOnFirstCleanup();
+    sessionStorage.setItem('ai-gateway-client-page', JSON.stringify({ page: 'agent', at: Date.now() }));
+    globalThis.__authenticated = true;
+    const failedCatalog = { ok: false, data: { error: 'The OAuth-return gateway refused initialization.' } };
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: { shelfUrl: 'https://local.ping-devops.com:8443/demo-shelf' } };
+      if (path === '/api/gateway/catalog') return failedCatalog;
+      if (path === '/api/gateway/trace') return { ok: true, data: { action: { id: 4, label: 'Catalog' }, exchanges: [{ step: 1, title: 'Privilege: initialize', status: 403, door: 'privilege', trace: { request: {}, response: { status: 403, headers: {}, body: { error: 'initialization denied' } }, decisions: [] } }] } };
+      return { ok: true, data: {} };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    expect(window.history.replaceState).not.toHaveProperty('mock');
+    expect(await screen.findByText('The OAuth-return gateway refused initialization.')).toBeInTheDocument();
+    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('REFUSED');
+    expect(screen.getByTestId('evidence-count')).toHaveTextContent('1 of 1 hops');
+    fireEvent.click(await screen.findByTestId('row-1'));
+    expect(await screen.findByTestId('step-detail')).toHaveTextContent('initialization denied');
+    fireEvent.click(document.querySelectorAll('.shell-nav--desktop button')[1]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Trace', exact: true }));
+    expect(await screen.findByTestId('trace-panel')).toHaveTextContent('Latest action: Catalog');
+  });
+
+  it('returns the open Direct catalog outcome instead of claiming a failed run succeeded', async () => {
+    globalThis.__authenticated = false;
+    api.post.mockResolvedValueOnce({ ok: true, data: { open: true } });
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(path === '/api/gateway/state' && api.get.mock.calls.filter(([call]) => call === path).length > 1) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: { shelfUrl: 'https://local.ping-devops.com:8443/demo-shelf' } };
+      if (path === '/api/gateway/catalog') return { ok: false, data: { error: 'Open server refused discovery.' } };
+      return { ok: true, data: {} };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    fireEvent.click(document.querySelector('.shell-nav--desktop button'));
+    await screen.findByTestId('composer-run');
+    await waitFor(() => expect(screen.getByTestId('composer-run')).not.toHaveAttribute('aria-disabled'));
+    const tracesBeforeRun = api.get.mock.calls.filter(([path]) => path === '/api/gateway/trace').length;
+    fireEvent.click(screen.getByTestId('composer-run'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/gateway/auth/start', { returnTo: '/' }));
+    expect(await screen.findByText('Open server refused discovery.')).toBeInTheDocument();
+    await waitFor(() => expect(api.get.mock.calls.filter(([path]) => path === '/api/gateway/trace')).toHaveLength(tracesBeforeRun + 1));
+    expect(screen.getByTestId('evidence-count')).toHaveTextContent('nothing run yet');
+    expect(screen.queryByText('The gateway answered. Select a hop for the exact request and response.')).toBeNull();
+  });
+
+  it('refreshes the Tools Trace when a later catalog read fails', async () => {
+    globalThis.__authenticated = true;
+    let catalogReads = 0;
+    const trace = (id) => ({ ok: true, data: { action: { id, label: `Action ${id}` }, exchanges: [{ step: 1, title: `Recorded action ${id}`, status: 403, door: 'privilege', trace: { request: {}, response: { status: 403, headers: {}, body: {} }, decisions: [] } }] } });
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: { shelfUrl: 'https://local.ping-devops.com:8443/demo-shelf' } };
+      if (path === '/api/gateway/catalog') {
+        catalogReads += 1;
+        return catalogReads === 1 ? { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } } : { ok: false, data: { error: 'New gateway refusal.' } };
+      }
+      if (path === '/api/gateway/trace') return trace(catalogReads);
+      return { ok: true, data: {} };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    await screen.findByText('This server has no tools.');
+    fireEvent.click(await screen.findByRole('button', { name: 'Trace', exact: true }));
+    expect(await screen.findByText(/Action 1/)).toBeInTheDocument();
+    const callsBeforeFailure = api.get.mock.calls.filter(([path]) => path === '/api/gateway/trace').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(api.get.mock.calls.filter(([path]) => path === '/api/gateway/trace')).toHaveLength(callsBeforeFailure + 1));
+    expect(screen.getAllByText(/Action 2/).length).toBeGreaterThan(0);
+  });
+
+  it('shows a new recorded gateway refusal after the catalog request fails', async () => {
+    globalThis.__authenticated = true;
+    const oldTrace = { action: { id: 3 }, exchanges: [] };
+    const refusal = { action: { id: 4 }, exchanges: [{ step: 1, title: 'Privilege: initialize', status: 403, door: 'privilege', trace: { request: { method: 'POST', url: 'https://mock-gateway.invalid/mcp', headers: {}, body: { method: 'initialize' } }, response: { status: 403, headers: {}, body: { error: 'initialization denied' } }, decisions: [] } }] };
+    const traces = [oldTrace, refusal];
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: { shelfUrl: 'https://local.ping-devops.com:8443/demo-shelf' } };
+      if (path === '/api/gateway/catalog') return { ok: false, data: { error: 'The gateway refused initialization.' } };
+      if (path === '/api/gateway/trace') return { ok: true, data: traces.length > 1 ? traces.shift() : refusal };
+      return { ok: true, data: {} };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    fireEvent.click(document.querySelector('.shell-nav--desktop button'));
+    fireEvent.click(await screen.findByTestId('composer-run'));
+    expect(await screen.findByText('The gateway refused initialization.')).toBeInTheDocument();
+    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('REFUSED');
+    expect(screen.getByTestId('evidence-count')).toHaveTextContent('1 of 1 hops');
+    fireEvent.click(await screen.findByTestId('row-1'));
+    expect(await screen.findByTestId('step-detail')).toHaveTextContent('initialization denied');
+  });
+
+  it('restores Agent run after the same-tab OAuth redirect', async () => {
+    sessionStorage.setItem('ai-gateway-client-page', JSON.stringify({ page: 'agent', at: Date.now() }));
+    globalThis.__authenticated = true;
+    render(<ThemeProvider><App /></ThemeProvider>);
+    expect(await screen.findByTestId('composer-run')).toBeInTheDocument();
+    expect(sessionStorage.getItem('ai-gateway-client-page')).toBeNull();
   });
 
   it('uses the shared mode-modal ids and preserves the existing plain talk track', () => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import SharedAgentColumn from './agent-run/AgentColumn.jsx';
 import SharedEvidenceColumn from './agent-run/EvidenceColumn.jsx';
 import AgentRunLayout from './agent-run/AgentRunLayout.jsx';
@@ -53,20 +53,28 @@ export default function AgentRunTab({ authenticated, busy, onRun, refreshKey, so
   const [run, setRun] = useState(null);
   const [selected, setSelected] = useState(null);
   const [runKey, setRunKey] = useState('');
+  const loadedKey = useRef(null);
   const hops = agentHops(run);
   const live = useRevealedHops({ hops, runKey, holds: 'terminal' });
   useEffect(() => {
+    const request = {};
+    loadedKey.current = request;
     api.get('/api/gateway/trace').then(({ ok, data }) => {
-      if (ok && data?.action) { setRun(data); setRunKey(`${data.action.id}`); }
+      if (loadedKey.current !== request || !ok) return;
+      setRun(data?.action ? data : null);
+      setSelected(null);
+      setRunKey(data?.action ? `${data.action.id}` : '');
     });
+    return () => { loadedKey.current = null; };
   }, [refreshKey]);
 
   async function runNow() {
+    loadedKey.current = null;
     setRun(null); setSelected(null);
     const result = await onRun();
     if (result !== false) {
       const { ok, data } = await api.get('/api/gateway/trace');
-      if (ok) { setRun(data); setRunKey(`${data.action?.id || Date.now()}`); }
+      if (ok) { setRun(data?.action ? data : null); setRunKey(data?.action ? `${data.action.id}` : ''); }
     }
   }
   const failed = hops.some((hop) => hop.verdict === 'deny');
