@@ -17,6 +17,9 @@ jobs:
         node: [26]
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The whitespace gate compares the working tree with its immutable recorded base.
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
