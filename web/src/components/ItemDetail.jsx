@@ -101,19 +101,20 @@ function Contents({ result }) {
   );
 }
 
-async function readUri(uri, onResponse) {
+async function readUri(uri, onResponse, onRunStart) {
+  const action = onRunStart?.();
   const t0 = Date.now();
-  const { data, ok } = await api.post('/api/gateway/request', { method: 'resources/read', params: { uri } });
-  onResponse?.(data, ok, Date.now() - t0);
+  const { data, ok, obsRun: runId } = await api.post('/api/gateway/request', { method: 'resources/read', params: { uri } });
+  onResponse?.(data, ok, Date.now() - t0, runId, action);
   if (!ok) return { status: 'error', message: failureText(data, 'Read failed.') };
   return { status: 'ok', contents: data?.result?.contents || [] };
 }
 
-export function ResourceDetail({ resource, onResponse }) {
+export function ResourceDetail({ resource, onResponse, onRunStart }) {
   const [result, setResult] = useState(null);
   const read = async () => {
     setResult({ status: 'loading' });
-    setResult(await readUri(resource.uri, onResponse));
+    setResult(await readUri(resource.uri, onResponse, onRunStart));
   };
   return (
     <div className="item-detail">
@@ -131,7 +132,7 @@ export function ResourceDetail({ resource, onResponse }) {
   );
 }
 
-export function TemplateDetail({ template, onResponse }) {
+export function TemplateDetail({ template, onResponse, onRunStart }) {
   const names = templateVariables(template.uriTemplate);
   const [values, setValues] = useState({});
   const [result, setResult] = useState(null);
@@ -139,7 +140,7 @@ export function TemplateDetail({ template, onResponse }) {
   const ready = names.every((n) => String(values[n] ?? '').trim());
   const read = async () => {
     setResult({ status: 'loading' });
-    setResult(await readUri(uri, onResponse));
+    setResult(await readUri(uri, onResponse, onRunStart));
   };
   return (
     <div className="item-detail">
@@ -163,7 +164,7 @@ export function TemplateDetail({ template, onResponse }) {
   );
 }
 
-export function PromptDetail({ prompt, onResponse }) {
+export function PromptDetail({ prompt, onResponse, onRunStart }) {
   const args = Array.isArray(prompt.arguments) ? prompt.arguments : [];
   const [values, setValues] = useState({});
   const [result, setResult] = useState(null);
@@ -171,9 +172,10 @@ export function PromptDetail({ prompt, onResponse }) {
   const get = async () => {
     setResult({ status: 'loading' });
     const given = Object.fromEntries(Object.entries(values).filter(([, v]) => String(v).trim() !== ''));
+    const action = onRunStart?.();
     const t0 = Date.now();
-    const { data, ok } = await api.post('/api/gateway/request', { method: 'prompts/get', params: { name: prompt.name, arguments: given } });
-    onResponse?.(data, ok, Date.now() - t0);
+    const { data, ok, obsRun: runId } = await api.post('/api/gateway/request', { method: 'prompts/get', params: { name: prompt.name, arguments: given } });
+    onResponse?.(data, ok, Date.now() - t0, runId, action);
     setResult(ok ? { status: 'ok', messages: data?.result?.messages || [], description: data?.result?.description } : { status: 'error', message: failureText(data, 'Get prompt failed.') });
   };
   return (

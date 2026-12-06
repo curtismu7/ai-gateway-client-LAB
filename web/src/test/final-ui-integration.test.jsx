@@ -75,6 +75,7 @@ describe('final UI integration contract', () => {
     delete globalThis.__topMenuHelp;
     vi.stubGlobal('EventSource', class { close() {} addEventListener() {} });
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    Element.prototype.scrollIntoView = vi.fn();
   });
 
   it('has one shared View menu and no old bare controls or duplicate shell theme picker', async () => {
@@ -143,7 +144,7 @@ describe('final UI integration contract', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Trace' }));
     await screen.findByTestId('trace-panel');
     fireEvent.click(screen.getByRole('button', { name: 'Layers' }));
-    expect(await screen.findByTestId('run-obs')).toHaveTextContent('act-0001:mock');
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('none:mock');
     expect(screen.getByRole('button', { name: 'Flow' })).toBeInTheDocument();
   });
 
@@ -469,6 +470,209 @@ describe('final UI integration contract', () => {
     expect(screen.getByTestId('evidence-count')).toHaveTextContent('1 of 1 hops');
     fireEvent.click(await screen.findByTestId('row-1'));
     expect(await screen.findByTestId('step-detail')).toHaveTextContent('initialization denied');
+  });
+
+  it('keeps Layers on the newest completed action when two tool calls settle out of order and Trace fails', async () => {
+    globalThis.__authenticated = true;
+    const tool = { name: 'search_documents', description: 'Search', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } };
+    let finishTool;
+    let refreshed = false;
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: {} };
+      if (path === '/api/gateway/catalog') return { ok: true, data: { tools: [tool], resources: [], resourceTemplates: [], prompts: [], lists: {} }, obsRun: refreshed ? 'catalog-latest' : 'catalog-initial' };
+      if (path === '/api/gateway/trace') return { ok: false, data: null };
+      return { ok: false, data: null };
+    });
+    api.post.mockImplementation(async (path, body) => {
+      if (path !== '/api/gateway/tools/call') return { ok: true, data: {} };
+      return new Promise((resolve) => { finishTool = () => resolve({ ok: true, data: { result: { query: body.arguments.query } }, obsRun: 'tool-first' }); });
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    fireEvent.click(await screen.findByRole('button', { name: /search_documents/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: /query/ }), { target: { value: 'first' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Execute', exact: true }));
+    await waitFor(() => expect(finishTool).toBeTypeOf('function'));
+    refreshed = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Trace', exact: true }));
+    await screen.findByTestId('trace-panel');
+    fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('catalog-latest:mock');
+    await act(async () => { finishTool(); await Promise.resolve(); });
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('catalog-latest:mock');
+    fireEvent.click(screen.getByRole('button', { name: 'Trace', exact: true }));
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('catalog-latest:mock');
+  });
+
+  it('does not let an outstanding Trace response restore evidence after repeated tabs or Reset', async () => {
+    globalThis.__authenticated = true;
+    let finishTrace;
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: {} };
+      if (path === '/api/gateway/catalog') return { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} }, obsRun: 'catalog-current' };
+      if (path === '/api/gateway/trace') return new Promise((resolve) => { finishTrace = () => resolve({ ok: true, data: { action: { id: 'before-reset', runId: 'catalog-current' }, exchanges: [], obsRun: 'catalog-current' } }); });
+      return { ok: false, data: null };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    for (let cycle = 0; cycle < 2; cycle += 1) {
+      fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+      expect(await screen.findByTestId('run-obs')).toHaveTextContent('catalog-current:mock');
+      fireEvent.click(screen.getByRole('button', { name: 'Trace', exact: true }));
+      await screen.findByTestId('trace-panel');
+      await waitFor(() => expect(finishTrace).toBeTypeOf('function'));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+    fireEvent.click(screen.getByTestId('reset'));
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('none:mock');
+    await act(async () => { finishTrace(); await Promise.resolve(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Trace', exact: true }));
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('none:mock');
+  });
+
+  it('clears Layers on a successful mode transition, but not on refused Real selections', async () => {
+    globalThis.__authenticated = true;
+    let real = false;
+    const mode = (extra) => ({ mode: real ? 'real' : 'mock', source: real ? 'real' : 'mock', realAvailable: true, ...extra });
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: { ...gatewayState(true), mode: { current: real ? 'live' : 'mock' } } };
+      if (path === '/api/gateway/mode') return { ok: true, data: mode() };
+      if (path === '/api/shelf') return { ok: true, data: {} };
+      if (path === '/api/gateway/catalog') return { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} }, obsRun: 'catalog-current' };
+      if (path === '/api/gateway/trace') return { ok: false, data: null };
+      return { ok: false, data: null };
+    });
+    api.post.mockImplementation(async (path) => {
+      if (path !== '/api/mode') return { ok: true, data: {} };
+      if (!real) { real = true; return { ok: true, data: mode() }; }
+      return { ok: false, data: { error: 'confirm_required' } };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('catalog-current:mock');
+    await act(async () => { fireEvent.click(screen.getByTestId('mode-real')); });
+    fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('none:real');
+    for (let cycle = 0; cycle < 2; cycle += 1) {
+      fireEvent.click(screen.getByTestId('mode-mock'));
+      fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+      expect(await screen.findByTestId('run-obs')).toHaveTextContent('none:real');
+      await screen.findByRole('button', { name: 'Stay in mock' });
+      fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+      expect(await screen.findByTestId('run-obs')).toHaveTextContent('none:real');
+    }
+    expect(api.post).toHaveBeenCalledTimes(3);
+    expect(api.post).toHaveBeenNthCalledWith(1, '/api/mode', { source: 'real' });
+    expect(api.post).toHaveBeenNthCalledWith(2, '/api/mode', { source: 'mock' });
+    expect(api.post).toHaveBeenNthCalledWith(3, '/api/mode', { source: 'mock' });
+  });
+
+  it('preserves Layers across a refused door change and clears it after acceptance', async () => {
+    globalThis.__authenticated = true;
+    let refuse = true;
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: {} };
+      if (path === '/api/gateway/catalog') return { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} }, obsRun: 'catalog-current' };
+      return { ok: false, data: null };
+    });
+    api.post.mockImplementation(async (path) => {
+      if (path !== '/api/gateway/config') return { ok: true, data: {} };
+      if (refuse) return { ok: false, data: { error: 'Door change refused.' } };
+      return { ok: true, data: { gatewayMode: 'direct', config: { mcpUrl: 'https://direct.example/mcp' }, gatewayConfigs: {}, oauth: { authenticated: false } } };
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'MCP server URL' }), { target: { value: 'https://direct.example/mcp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use this URL' }));
+    expect(await screen.findByText('Door change refused.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('catalog-current:mock');
+    refuse = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Use this URL' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Use this URL' })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('none:mock');
+  });
+
+  it('keeps the newer of two resource reads in Layers when the older answer arrives last', async () => {
+    globalThis.__authenticated = true;
+    const resources = [
+      { name: 'Older handbook', uri: 'https://docs.example/older.json', mimeType: 'application/json' },
+      { name: 'Newer handbook', uri: 'https://docs.example/newer.json', mimeType: 'application/json' },
+    ];
+    const pending = new Map();
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: {} };
+      if (path === '/api/gateway/catalog') return { ok: true, data: { tools: [], resources, resourceTemplates: [], prompts: [], lists: {} }, obsRun: 'catalog-initial' };
+      if (path === '/api/gateway/trace') return { ok: true, data: { action: { id: 4, label: 'newer read' }, exchanges: [], obsRun: 'read-newer' } };
+      return { ok: false, data: null };
+    });
+    api.post.mockImplementation(async (path, body) => {
+      if (path !== '/api/gateway/request') return { ok: true, data: {} };
+      const id = body.params.uri.includes('newer') ? 'newer' : 'older';
+      return new Promise((resolve) => pending.set(id, () => resolve({ ok: true, data: { result: { contents: [] } }, obsRun: `read-${id}` })));
+    });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    fireEvent.click(await screen.findByRole('tab', { name: /Resources/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Older handbook/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Read', exact: true }));
+    await waitFor(() => expect(pending.has('older')).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: /Newer handbook/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Read', exact: true }));
+    await waitFor(() => expect(pending.has('newer')).toBe(true));
+    await act(async () => { pending.get('newer')(); await Promise.resolve(); });
+    await screen.findByText('The server returned no content.');
+    fireEvent.click(screen.getByRole('button', { name: 'Trace', exact: true }));
+    await screen.findByTestId('trace-panel');
+    fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('read-newer:mock');
+    await act(async () => { pending.get('older')(); await Promise.resolve(); });
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('read-newer:mock');
+  });
+
+  it('keeps Layers evidence for a resource read while removing absent Trace run ids', async () => {
+    globalThis.__authenticated = true;
+    const resource = { name: 'Indexed handbook', uri: 'https://docs.example/handbook.json', mimeType: 'application/json' };
+    api.get.mockImplementation(async (path) => {
+      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
+      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
+      if (path === '/api/shelf') return { ok: true, data: {} };
+      if (path === '/api/gateway/catalog') return { ok: true, data: { tools: [], resources: [resource], resourceTemplates: [], prompts: [], lists: {} } };
+      if (path === '/api/gateway/trace') return { ok: true, data: { action: { id: 3 }, exchanges: [] } };
+      return { ok: false, data: null };
+    });
+    api.post.mockImplementation(async (path) => path === '/api/gateway/request'
+      ? { ok: true, data: { result: { contents: [] } }, obsRun: 'resource-first' }
+      : { ok: true, data: {} });
+    render(<ThemeProvider><App /></ThemeProvider>);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/gateway/catalog'));
+    fireEvent.click(await screen.findByRole('tab', { name: /Resources/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Indexed handbook/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Read', exact: true }));
+    await screen.findByText('The server returned no content.');
+    fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('resource-first:mock');
+    fireEvent.click(screen.getByRole('button', { name: 'Trace', exact: true }));
+    await screen.findByTestId('trace-panel');
+    fireEvent.click(screen.getByRole('button', { name: 'Layers', exact: true }));
+    expect(await screen.findByTestId('run-obs')).toHaveTextContent('resource-first:mock');
   });
 
   it('restores Agent run after the same-tab OAuth redirect', async () => {

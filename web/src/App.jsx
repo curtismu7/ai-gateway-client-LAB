@@ -123,6 +123,37 @@ export default function App() {
   const [agentTraceRev, setAgentTraceRev] = useState(0);
   const [runOwnsCatalog, setRunOwnsCatalog] = useState(false);
   const [obsRun, setObsRun] = useState(null);
+  // Every user action shares one ordering policy. Only the newest started action may finish into Layers;
+  // late responses retain their own result trace for that action but cannot replace another action's evidence.
+  const runAction = useRef({ revision: 0, pending: 0, runId: null });
+  const traceRevision = useRef(traceRev);
+  traceRevision.current = traceRev;
+  const beginRunAction = useCallback(() => {
+    const current = runAction.current;
+    current.revision += 1;
+    current.pending += 1;
+    setObsRun(null);
+    return current.revision;
+  }, []);
+  const finishRunAction = useCallback((revision, runId) => {
+    const current = runAction.current;
+    if (revision !== current?.revision) return false;
+    current.pending = Math.max(0, current.pending - 1);
+    if (runId) {
+      current.runId = runId;
+      setObsRun(runId);
+    }
+    return true;
+  }, []);
+  const clearRunEvidence = useCallback(() => {
+    runAction.current = { revision: runAction.current.revision + 1, pending: 0, runId: null };
+    setObsRun(null);
+  }, []);
+  const acceptTraceRun = useCallback((runId, revision) => {
+    const current = runAction.current;
+    if (!runId || revision !== traceRevision.current || current.pending > 0 || current.runId !== runId) return;
+    setObsRun(runId);
+  }, []);
   useEffect(() => { setTraceRev((n) => n + 1); }, [lastInvoke, lastTiming, probeResults]);
 
   const [rawMethod, setRawMethod] = useState('resources/list');
@@ -142,19 +173,20 @@ export default function App() {
   }, []);
 
   const clearCatalog = useCallback(() => {
-    setObsRun(null);
+    clearRunEvidence();
     setCatalog(null);
     setCatalogError(null);
     setSelected(null);
     setLastInvoke(null);
-  }, []);
+  }, [clearRunEvidence]);
 
   // Loads tools, resources, templates and prompts for the door the caller says is active.
   const loadCatalog = useCallback(async (door, { refreshAgent = false } = {}) => {
+    const action = beginRunAction();
     setCatalogLoading(true);
     setCatalogError(null);
     const { data, ok, obsRun: runId } = await api.get('/api/gateway/catalog');
-    setObsRun(runId || null);
+    finishRunAction(action, runId);
     setCatalogLoading(false);
     if (!ok) {
       const error = data?.error || 'Failed to load.';
@@ -179,7 +211,7 @@ export default function App() {
     setTraceRev((n) => n + 1);
     if (refreshAgent) setAgentTraceRev((n) => n + 1);
     return { ok: true };
-  }, []);
+  }, [beginRunAction, finishRunAction]);
 
   useEffect(() => {
     (async () => {
@@ -214,12 +246,14 @@ export default function App() {
   }, []);
 
   const switchMode = useCallback(async (mode, url) => {
-    const { data } = await api.post('/api/gateway/config', { gatewayMode: mode, mcpUrl: url });
+    const { ok, data } = await api.post('/api/gateway/config', { gatewayMode: mode, mcpUrl: url });
+    if (!ok) { setBanner({ message: data?.error || 'Door change refused.' }); return; }
+    clearRunEvidence();
     setState((prev) => ({ ...prev, gatewayMode: data.gatewayMode, config: data.config, gatewayConfigs: data.gatewayConfigs, oauth: { ...prev.oauth, authenticated: data.oauth.authenticated } }));
     setDoorUrlInput(data.config.mcpUrl || '');
     clearCatalog();
     if (data.oauth.authenticated) loadCatalog(data.gatewayMode);
-  }, [loadCatalog, clearCatalog]);
+  }, [loadCatalog, clearCatalog, clearRunEvidence]);
 
   const signIn = useCallback(async () => {
     if (doorUrlInput !== state?.config?.mcpUrl) {
@@ -244,20 +278,22 @@ export default function App() {
   }, [doorUrlInput, state, loadState, loadCatalog, pageTab]);
 
   const signOut = useCallback(async () => {
+    clearRunEvidence();
     await api.post('/api/gateway/auth/logout');
     await loadState();
     clearCatalog();
-  }, [loadState, clearCatalog]);
+  }, [loadState, clearCatalog, clearRunEvidence]);
 
   // Reset (rule 3): the server drops every relay session and its OAuth state; the shell reloads what it shows.
   const reset = useCallback(async () => {
+    clearRunEvidence();
     const { ok, data } = await api.post('/api/reset');
     setBanner(ok ? { message: 'Reset: the relay is cleared — sessions, tokens and the relay log start over.' } : { message: data?.message || 'Reset failed.' });
     await loadState();
     clearCatalog();
     setTraceRev((n) => n + 1);
     setAgentTraceRev((n) => n + 1);
-  }, [loadState, clearCatalog]);
+  }, [loadState, clearCatalog, clearRunEvidence]);
 
   // The catalog item the user picked, and the tool the existing argument form is built from.
   const selectedItem = useMemo(() => {
@@ -279,11 +315,12 @@ export default function App() {
     setLastTiming(null);
   }, []);
 
-  const recordResponse = useCallback((data, ok, ms) => {
+  const recordResponse = useCallback((data, ok, ms, runId, action) => {
+    const ownsLayers = finishRunAction(action, runId);
     setLastInvoke(data);
     setLastTiming({ ms, error: !ok });
-    setOutputTab('response');
-  }, []);
+    if (ownsLayers) setOutputTab('response');
+  }, [finishRunAction]);
 
   const changeSample = useCallback(async (id) => {
     setSampleBusy(true);
@@ -309,38 +346,41 @@ export default function App() {
       const coerced = coerceParam(paramValues[key] ?? '', schema?.type);
       if (coerced !== undefined) params[key] = coerced;
     }
+    const action = beginRunAction();
     setBusy(true);
     const t0 = Date.now();
     const { data, ok, obsRun: runId } = await api.post('/api/gateway/tools/call', { name: selectedTool.name, arguments: params });
-    setObsRun(runId || null);
+    const ownsLayers = finishRunAction(action, runId);
     setBusy(false);
     setLastInvoke(data);
     setLastTiming({ ms: Date.now() - t0, error: !ok });
-    setOutputTab('response');
+    if (ownsLayers) setOutputTab('response');
     if (!ok) setBanner({ message: data?.error || 'Tool call failed.' });
-  }, [selectedTool, paramValues, schemaProps, requiredParams]);
+  }, [selectedTool, paramValues, schemaProps, requiredParams, beginRunAction, finishRunAction]);
 
   const sendRaw = useCallback(async () => {
     let params;
     try { params = JSON.parse(rawParams || '{}'); } catch { setBanner({ message: 'Params must be valid JSON.' }); return; }
+    const action = beginRunAction();
     setBusy(true);
     const t0 = Date.now();
     const { data, ok, obsRun: runId } = await api.post('/api/gateway/request', { method: rawMethod, params });
-    setObsRun(runId || null);
+    const ownsLayers = finishRunAction(action, runId);
     setBusy(false);
     setLastInvoke(data);
     setLastTiming({ ms: Date.now() - t0, error: !ok });
-    setOutputTab('response');
+    if (ownsLayers) setOutputTab('response');
     if (!ok) setBanner({ message: data?.error || 'Request failed.' });
-  }, [rawMethod, rawParams]);
+  }, [rawMethod, rawParams, beginRunAction, finishRunAction]);
 
   const runProbe = useCallback(async () => {
     const urls = (state?.presets || []).map((p) => p.url).filter((u) => u && u !== state?.config?.mcpUrl);
     if (urls.length === 0) return;
+    const action = beginRunAction();
     const { data, obsRun: runId } = await api.post('/api/gateway/doors/probe', { urls });
-    setObsRun(runId || null);
+    finishRunAction(action, runId);
     setProbeResults(data?.results || []);
-  }, [state]);
+  }, [state, beginRunAction, finishRunAction]);
 
   const changeMode = useCallback(async (next, confirm = false) => {
     // Rule 19: the shared /api/mode endpoint (the older PUT /api/gateway/mode stays for the confirm flow).
@@ -350,6 +390,7 @@ export default function App() {
       setBanner({ message: data?.message || 'Mode change refused.' });
       return;
     }
+    clearRunEvidence();
     setModeConfirm(false);
     setEvents([]);
     setLastInvoke(null);
@@ -359,7 +400,7 @@ export default function App() {
     await loadState();
     setTraceRev((n) => n + 1);
     setAgentTraceRev((n) => n + 1);
-  }, [loadState, clearCatalog]);
+  }, [loadState, clearCatalog, clearRunEvidence]);
 
   const connectConsole = useCallback(async () => {
     const { data, ok } = await api.post('/api/gateway/console/connect', { authToken: consoleToken });
@@ -551,11 +592,11 @@ export default function App() {
         </div>
       );
     } else if (selected.kind === 'resources') {
-      detail = <ResourceDetail key={`resource:${selected.id}`} resource={selectedItem} onResponse={recordResponse} />;
+      detail = <ResourceDetail key={`resource:${selected.id}`} resource={selectedItem} onResponse={recordResponse} onRunStart={beginRunAction} />;
     } else if (selected.kind === 'templates') {
-      detail = <TemplateDetail key={`template:${selected.id}`} template={selectedItem} onResponse={recordResponse} />;
+      detail = <TemplateDetail key={`template:${selected.id}`} template={selectedItem} onResponse={recordResponse} onRunStart={beginRunAction} />;
     } else if (selected.kind === 'prompts') {
-      detail = <PromptDetail key={`prompt:${selected.id}`} prompt={selectedItem} onResponse={recordResponse} />;
+      detail = <PromptDetail key={`prompt:${selected.id}`} prompt={selectedItem} onResponse={recordResponse} onRunStart={beginRunAction} />;
     }
   }
 
@@ -580,7 +621,7 @@ export default function App() {
       ) : outputTab === 'flow' ? (
         <FlowDiagram name="auth-code-pkce" />
       ) : outputTab === 'trace' ? (
-        <TracePanel source={isMock ? 'mock' : 'real'} refreshKey={traceRev} onRun={setObsRun} />
+        <TracePanel source={isMock ? 'mock' : 'real'} refreshKey={traceRev} onRun={acceptTraceRun} />
       ) : outputTab === 'log' ? (
         <div className="relay-log">
           {events.length === 0 && <div className="tool-tree__empty">No relay activity yet.</div>}

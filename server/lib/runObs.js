@@ -76,7 +76,7 @@ function exchangeEvents(ex, chain = {}) {
 // The newest action -> the events of one run (or an empty list: nothing ran yet). `chain` is what the session knows.
 function actionEvents(latestAction, chain = {}) {
   const exchanges = Array.isArray(latestAction?.exchanges) ? latestAction.exchanges : [];
-  return exchanges.flatMap((ex) => exchangeEvents(ex, chain));
+  return [...exchanges].sort((a, b) => a.step - b.step).flatMap((ex) => exchangeEvents(ex, { ...(ex.chain || chain) }));
 }
 
 // ---- Stdout lines ------------------------------------------------------------------------------------------------------------------------------------
@@ -98,12 +98,22 @@ function createRunLogSync({ write = (line) => process.stdout.write(`${line}\n`),
     process.stderr.write(`[${SERVICE}] run observability: ${lineValue(where, 40)} ${lineValue(err?.code || err?.name || 'error', 40)} (the error's text is not logged)\n`);
   }
   return {
-    // One action = one run. `build` may throw: then nothing is stored and the answer is the baseline's.
-    mock(build, { source = 'mock' } = {}) {
+    // One action = one run. A later exchange appends to that run instead of replacing its already-logged rows.
+    // `build` may throw: then nothing is stored or appended and the relay's own answer is unchanged.
+    mock(build, { source = 'mock', runId = null } = {}) {
       try {
         const events = build();
-        if (!events.length) return null;
-        const at = typeof clock() === 'string' ? clock() : new Date(clock()).toISOString();
+        if (!events.length) return runId;
+        const stamp = clock();
+        const at = typeof stamp === 'string' ? stamp : new Date(stamp).toISOString();
+        const existing = runId ? kept.find((run) => run.id === runId) : null;
+        if (existing) {
+          const appended = events.map((event, index) => ({ ...event, at, seq: existing.events.length + index }));
+          existing.events.push(...appended);
+          existing.endedAt = at;
+          for (const ev of appended) line(ev, existing.id);
+          return existing.id;
+        }
         const run = { id: `act-${String(++made).padStart(4, '0')}`, source, startedAt: at, endedAt: at, events: events.map((e, seq) => ({ ...e, at, seq })), notes: [], partial: false };
         kept.push(run);
         while (kept.length > max) kept.shift();

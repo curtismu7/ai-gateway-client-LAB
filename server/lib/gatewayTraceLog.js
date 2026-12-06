@@ -20,13 +20,11 @@ const { bearerForDisplay, failureTrace, mockTrace, realTrace } = require('../src
 const mockGateway = require('./mockGateway');
 const runObs = require('./runObs');
 
-// Rule 27: the observability run log (runObs.js). One action = one run, recorded when the action's FIRST exchange is
-// pushed (the action is then complete enough: its later exchanges add rows to the same run while it is open).
-// The log itself is created asynchronously (the ESM core loads first); pushes before it exists record nothing.
+// Rule 27: the observability run log (runObs.js). One action = one run; each finished exchange appends once.
+// The log loads asynchronously (the ESM core loads first), and traced() waits for it before finalizing a response.
 let runLogPromise = null;
 let runLogSync = null;
-// The chain facts of the action in flight (set by relay.js fetchMcp from the session): the token's subject and scope claim.
-let currentChain = {};
+// Chain facts stay on the action's AsyncLocalStorage context and on each exchange, never process-global.
 const runLogOf = async () => {
   runLogPromise = runLogPromise || runObs.createRunLog();
   runLogSync = await runLogPromise;
@@ -47,15 +45,21 @@ const DENIED_KEYS = ['deniedTools', 'deniedResources', 'deniedPrompts'];
 /** Route wrapper: opens one action scope per request. Put it INSIDE express.json(): a body-parser callback drops the async context.
  *  When the handler finishes, the action's exchanges become one observability run (rule 27) and ctx.runId carries its id. */
 function traced(label, handler) {
-  return (req, res, next) => als.run({ label, action: null, steps: 0, runId: null }, () => {
-    // The run id rides the answer: X-Obs-Run on every traced action's response, set when res.json first runs
-    // (the run is recorded when the first exchange is pushed, which is always before res.json).
+  return (req, res, next) => als.run({ label, action: null, steps: 0, runId: null, chain: {} }, () => {
+    // The run id rides the answer. Response finalization waits for cold-start initialization and includes
+    // exchanges that finished before the log was ready; a logger failure keeps the original response.
     if (typeof res.json === 'function' && typeof res.set === 'function') {
       const json = res.json.bind(res);
       res.json = (body) => {
-        const id = currentRunId();
-        if (id) res.set('X-Obs-Run', id);
-        return json(body);
+        const ctx = als.getStore();
+        (ctx.action ? runLogOf().then(() => {
+          recordAction(ctx, null);
+          return ctx.runId;
+        }).catch(() => null) : Promise.resolve(null)).then((id) => {
+          if (id) res.set('X-Obs-Run', id);
+          json(body);
+        }).catch(() => json(body));
+        return res;
       };
     }
     return handler(req, res, next);
@@ -186,25 +190,32 @@ function recordFailure({ sess, ticket, targetUrl, headers, rpc, checks, error })
 }
 
 function push(ticket, door, rpc, status, trace) {
-  ticket.action.exchanges.push({ step: ticket.step, title: titleOf(door, rpc), status, door, trace });
-  // Rule 27: record the observability run as soon as this action's exchanges are complete enough — synchronously, so the
-  // run id is available to the route before the answer goes out (recordAction stores it on the action's scope).
-  recordAction(ticket.action && ticket.action.__ctx, currentChain);
+  const ctx = ticket.action && ticket.action.__ctx;
+  const exchange = { step: ticket.step, title: titleOf(door, rpc), status, door, trace, chain: { ...(ctx?.chain || {}) } };
+  ticket.action.exchanges.push(exchange);
+  // Record the first ready snapshot, then append only this completed exchange. The response's finalization
+  // fills a cold-start gap from all recorded exchanges, and never repeats an append already made here.
+  recordAction(ctx, exchange);
 }
-// recordAction above needs the ctx, not just the action: begin() stores it. Kept idempotent (ctx.runId set once).
-function recordAction(ctx, chain = {}) {
+function recordAction(ctx, exchange = null) {
   try {
-    if (!ctx || !ctx.action || !ctx.action.exchanges.length || ctx.runId) return;
+    if (!ctx || !ctx.action || !ctx.action.exchanges.length) return;
     const runLog = runLogSync;
     if (!runLog) return;
     const action = ctx.action;
     const source = action.exchanges.some((e) => e.trace && e.trace.source === 'real') ? 'real' : 'mock';
-    const id = runLog.mock(() => runObs.actionEvents(action, chain), { source });
+    const build = ctx.runId
+      ? () => runObs.exchangeEvents(exchange, exchange?.chain)
+      : () => runObs.actionEvents(action);
+    const id = runLog.mock(build, { source, runId: ctx.runId });
     if (id) ctx.runId = id;
   } catch { /* the record is a view: it never breaks a call */ }
 }
-/** relay.js sets the chain facts (the token's subject and scope claim) before the exchanges are recorded. */
-function setChain(chain) { currentChain = chain && typeof chain === 'object' ? chain : {}; }
+/** relay.js sets the chain facts (the token's subject and scope claim) in this action's async-local context. */
+function setChain(chain) {
+  const ctx = als.getStore();
+  if (ctx) ctx.chain = chain && typeof chain === 'object' ? chain : {};
+}
 
 /** The newest action's exchanges in step order (parallel calls finish out of order), or an empty list. */
 function latest() {
@@ -216,7 +227,8 @@ function latest() {
 
 function clear() {
   actions = [];
-  if (runLogPromise) runLogOf().then((rl) => rl.clear()).catch(() => {});
+  if (runLogSync) runLogSync.clear();
+  else if (runLogPromise) runLogOf().then((rl) => rl.clear()).catch(() => {});
 }
 
 /** The observability run id the CURRENT action was recorded under (null before the handler finished, or when nothing ran). */

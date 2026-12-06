@@ -31,7 +31,7 @@
 .jtok--jwt3 { color: var(--status-info); }
 .json--form { white-space: normal; font-family: inherit; font-size: 13px; padding: 8px; }
 .jform { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.jform[data-depth="1"], .jform[data-depth="2"], .jform[data-depth="3"] { padding-left: 10px; border-left: 2px solid var(--border); }
+.jform[data-depth="1"], .jform[data-depth="2"], .jform[data-depth="3"] { padding-left: 10px; border-left: 1px solid var(--border); }
 .jform__row { display: grid; grid-template-columns: minmax(84px, 28%) minmax(0, 1fr); gap: 4px 10px; align-items: start; }
 /* Narrow containers (deeply nested rows, half-width panes): let the key column shrink below 84px
    instead of poking the row out of the pane and scrolling the page sideways (owner, 2026-11-17). */
@@ -66,14 +66,14 @@
 .jsec__preview .jform__v { display: inline; border: none; background: none; padding: 0; }
 .jsec[open] .jsec__preview { display: none; }
 .jsec__body { min-width: 0; }
-.jsec__body .jform--flat { padding-left: 10px; border-left: 2px solid var(--border); margin-top: 4px; }
+.jsec__body .jform--flat { padding-left: 10px; border-left: 1px solid var(--border); margin-top: 4px; }
 .jsec__body .jform--flat .jform__row { grid-template-columns: fit-content(min(40ch, 50%)) minmax(0, 1fr); }
 .jsec__body .jform__k { color: var(--muted); font-weight: 600; }
 /* IMPORTANT keys (HOT, or a lab's own `hot` list) and error / decision keys stand out in the form: a neutral-tinted row with a blue edge (red stays for errors and decisions only). */
-.jform__row[data-hot="true"] { background: var(--j-hot-bg); border-left: 3px solid var(--j-hot-edge); border-radius: 4px; padding: 2px 4px 2px 6px; }
+.jform__row[data-hot="true"] { background: var(--j-hot-bg); border-left: 1px solid var(--j-hot-edge); border-radius: 4px; padding: 2px 4px 2px 6px; }
 .jform__row[data-hot="true"] > .jform__k { color: var(--text); }
 .jform__row[data-hot="true"] > .jform__d > .jform__v { font-weight: 700; color: var(--text); }
-.jform__row[data-alert="true"] { border-left: 3px solid var(--danger-text); border-radius: 4px; padding: 2px 4px 2px 6px; }
+.jform__row[data-alert="true"] { border-left: 1px solid var(--danger-text); border-radius: 4px; padding: 2px 4px 2px 6px; }
 .jform__row[data-alert="true"] > .jform__k, .jform__row[data-alert="true"] > .jform__d > .jform__v { color: var(--danger-text); font-weight: 700; }
 /* Phones: key above value. The depth rule (`.jform[data-depth]`, every form carries it) and the flat dot-path rule are more specific
    than a bare `.jform__row`, so the bare rule never won here; list the same selectors (later in the file, so they win on order). */

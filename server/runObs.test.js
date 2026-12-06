@@ -69,6 +69,28 @@ test('the log keeps the last few runs and Reset clears it', async () => {
   assert.equal(runLog.size(), 0);
 });
 
+test('a multi-exchange action appends each exchange once to one complete run', async () => {
+  await runObs.obsReady;
+  const lines = [];
+  const times = ['2026-11-24T10:00:00.000Z', '2026-11-24T10:00:01.000Z', '2026-11-24T10:00:02.000Z'];
+  const runLog = await runObs.createRunLog({ write: (line) => lines.push(line), clock: () => times.shift() });
+  const first = runLog.mock(() => runObs.actionEvents({ exchanges: [EXCHANGE({ step: 1 })] }));
+  const second = runLog.mock(() => runObs.actionEvents({ exchanges: [EXCHANGE({ step: 2 })] }), { runId: first });
+  const third = runLog.mock(() => runObs.actionEvents({ exchanges: [EXCHANGE({ step: 3 })] }), { runId: first });
+  assert.equal(second, first);
+  assert.equal(third, first);
+  assert.equal(runLog.size(), 1);
+  const run = runLog.get(first);
+  assert.deepEqual(run.events.map((event) => event.detail.requestId), ['1', '1', '2', '2', '3', '3']);
+  assert.deepEqual(run.events.map((event) => event.seq), [0, 1, 2, 3, 4, 5]);
+  assert.equal(run.startedAt, '2026-11-24T10:00:00.000Z');
+  assert.equal(run.endedAt, '2026-11-24T10:00:02.000Z');
+  assert.equal(lines.length, 6, 'an appended run writes each decision once and never repeats its earlier stdout lines');
+  const record = await runObs.recordOf(run);
+  assert.equal(record.rows.filter((row) => row.origin === 'simulated').length, 6);
+  assert.deepEqual(record.rows.filter((row) => row.origin === 'simulated').map((row) => row.detail.eventSeq), [0, 1, 2, 3, 4, 5]);
+});
+
 test('over HTTP: a traced action stamps X-Obs-Run and the record route answers that record', async () => {
   await runObs.obsReady;
   const { createApp } = (() => { try { return require('../index'); } catch { return {}; } })();

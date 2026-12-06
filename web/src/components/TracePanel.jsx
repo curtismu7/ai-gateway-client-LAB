@@ -18,7 +18,9 @@ export default function TracePanel({ source, refreshKey, onRun }) {
     let live = true;
     api.get('/api/gateway/trace').then(({ ok, data: next }) => {
       if (!live) return;
-      if (onRun) onRun(ok ? next?.obsRun || null : null);
+      // A Trace failure or an action without a run says nothing about Layers. The action response is
+      // authoritative; this current Trace answer supplies observability's id for the same action once.
+      if (ok && next?.obsRun && onRun) onRun(next.obsRun, refreshKey);
       if (ok && next) setData(next);
     });
     return () => { live = false; };
