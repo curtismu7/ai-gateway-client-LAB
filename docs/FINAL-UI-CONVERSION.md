@@ -87,7 +87,9 @@ The read-only review of `3a2727cc9242fb31070ff0cb430dffbad29f193d` accepted both
 | P3 successful `POST /api/mode` retained SSE clients but did not announce the mode to other tabs, unlike `PUT /api/gateway/mode` | Both routes now call the same `resetSessionAnnounceMode()` helper: clear session/evidence, retain clients, emit config `{ mode }`. A Mock-only SSE regression failed first on the missing mode event and now passes, as does the full 106-test server suite. The focused production Relay log shows the new mode and subsequent sample event. Full Reset still uses `resetAll()`. |
 | Optional P3 the conversion left superseded `ModeToggle.jsx`, `ModeToggle.css` and `ShelfLink.jsx` unreferenced | The three dead lab-owned components are removed; repository-wide import checks find no remaining consumer. Shared TopMenu Shelf and mode controls remain intact. The web suites and production build pass. |
 
-- [ ] **Final re-review** — `3a2727c` had the two findings above; the superseding head resolves both and is pending one fresh read-only exact-head review. Owner merge/visual acceptance remains required.
+The read-only review of `926f6208b5cefe97d6d9bb41666c52072d382d1f` confirmed the exact clean head, byte-for-byte binary diff, complete scope/vendoring and both fixes above. It found no behavioral defects and two optional P3 cleanups: the now-unused public `resetSession` export and README's stale server test count. The unused export is removed so future callers cannot bypass the mode announcement; the README describes the suite without a brittle numeric count. The full suites/build and relevant gates pass afterward. The reviewer ran no tests or browser checks.
+
+- [ ] **Final re-review** — `926f620` had the two optional cleanups above; the superseding head resolves both and is pending one fresh read-only exact-head review. Owner merge/visual acceptance remains required.
 
 ## Parked
 
