@@ -1,6 +1,6 @@
 'use strict';
 // Rule 27: the lab's half of the run-observability panel (runObs.js, the X-Obs-Run header on traced actions, GET /api/gateway/obs/run).
-// The vendored collector has its own tests in the shared folder. The pre-existing compose SHELF_URL failure on main is not touched here.
+// The vendored collector has its own tests in the shared folder.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
