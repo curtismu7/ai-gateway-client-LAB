@@ -439,4 +439,3 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
     </>
   );
 }
-

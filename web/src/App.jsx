@@ -124,14 +124,6 @@ export default function App() {
   const [runOwnsCatalog, setRunOwnsCatalog] = useState(false);
   const [obsRun, setObsRun] = useState(null);
   useEffect(() => { setTraceRev((n) => n + 1); }, [lastInvoke, lastTiming, probeResults]);
-  // Keep the Layers panel's record in step with the latest trace, including failures.
-  useEffect(() => {
-    let live = true;
-    api.get('/api/gateway/trace').then(({ ok, data }) => {
-      if (live && ok && data && 'obsRun' in data) setObsRun(data.obsRun);
-    });
-    return () => { live = false; };
-  }, [traceRev]);
 
   const [rawMethod, setRawMethod] = useState('resources/list');
   const [rawParams, setRawParams] = useState('{}');
@@ -150,6 +142,7 @@ export default function App() {
   }, []);
 
   const clearCatalog = useCallback(() => {
+    setObsRun(null);
     setCatalog(null);
     setCatalogError(null);
     setSelected(null);
@@ -160,7 +153,8 @@ export default function App() {
   const loadCatalog = useCallback(async (door, { refreshAgent = false } = {}) => {
     setCatalogLoading(true);
     setCatalogError(null);
-    const { data, ok } = await api.get('/api/gateway/catalog');
+    const { data, ok, obsRun: runId } = await api.get('/api/gateway/catalog');
+    setObsRun(runId || null);
     setCatalogLoading(false);
     if (!ok) {
       const error = data?.error || 'Failed to load.';
@@ -317,7 +311,8 @@ export default function App() {
     }
     setBusy(true);
     const t0 = Date.now();
-    const { data, ok } = await api.post('/api/gateway/tools/call', { name: selectedTool.name, arguments: params });
+    const { data, ok, obsRun: runId } = await api.post('/api/gateway/tools/call', { name: selectedTool.name, arguments: params });
+    setObsRun(runId || null);
     setBusy(false);
     setLastInvoke(data);
     setLastTiming({ ms: Date.now() - t0, error: !ok });
@@ -330,7 +325,8 @@ export default function App() {
     try { params = JSON.parse(rawParams || '{}'); } catch { setBanner({ message: 'Params must be valid JSON.' }); return; }
     setBusy(true);
     const t0 = Date.now();
-    const { data, ok } = await api.post('/api/gateway/request', { method: rawMethod, params });
+    const { data, ok, obsRun: runId } = await api.post('/api/gateway/request', { method: rawMethod, params });
+    setObsRun(runId || null);
     setBusy(false);
     setLastInvoke(data);
     setLastTiming({ ms: Date.now() - t0, error: !ok });
@@ -341,7 +337,8 @@ export default function App() {
   const runProbe = useCallback(async () => {
     const urls = (state?.presets || []).map((p) => p.url).filter((u) => u && u !== state?.config?.mcpUrl);
     if (urls.length === 0) return;
-    const { data } = await api.post('/api/gateway/doors/probe', { urls });
+    const { data, obsRun: runId } = await api.post('/api/gateway/doors/probe', { urls });
+    setObsRun(runId || null);
     setProbeResults(data?.results || []);
   }, [state]);
 
@@ -583,7 +580,7 @@ export default function App() {
       ) : outputTab === 'flow' ? (
         <FlowDiagram name="auth-code-pkce" />
       ) : outputTab === 'trace' ? (
-        <TracePanel source={isMock ? 'mock' : 'real'} refreshKey={traceRev} />
+        <TracePanel source={isMock ? 'mock' : 'real'} refreshKey={traceRev} onRun={setObsRun} />
       ) : outputTab === 'log' ? (
         <div className="relay-log">
           {events.length === 0 && <div className="tool-tree__empty">No relay activity yet.</div>}

@@ -12,11 +12,15 @@ export function basisNoteFor(exchanges) {
   return undefined;
 }
 
-export default function TracePanel({ source, refreshKey }) {
+export default function TracePanel({ source, refreshKey, onRun }) {
   const [data, setData] = useState({ action: null, exchanges: [] });
   useEffect(() => {
     let live = true;
-    api.get('/api/gateway/trace').then(({ ok, data: next }) => { if (live && ok && next) setData(next); });
+    api.get('/api/gateway/trace').then(({ ok, data: next }) => {
+      if (!live) return;
+      if (onRun) onRun(ok ? next?.obsRun || null : null);
+      if (ok && next) setData(next);
+    });
     return () => { live = false; };
   }, [refreshKey]);
   return (

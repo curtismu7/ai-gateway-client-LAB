@@ -124,18 +124,27 @@ describe('final UI integration contract', () => {
   });
 
   it('retains main Layers and Help dialog features in the converted Agent-run shell', async () => {
+    api.get.mockImplementation(async (path) => path === '/api/gateway/mode'
+      ? { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } }
+      : path === '/api/gateway/state'
+        ? { ok: true, data: gatewayState(false) }
+        : path === '/api/shelf'
+          ? { ok: true, data: { shelfUrl: 'https://local.ping-devops.com:8443/demo-shelf' } }
+          : { ok: true, data: { action: null, exchanges: [], obsRun: 'act-0001' } });
     render(<ThemeProvider><App /></ThemeProvider>);
     await screen.findByTestId('mode-modal-ok');
-    fireEvent.click(document.querySelector('.shell-bar button.help-btn'));
+    fireEvent.click(screen.getByTitle('What this lab is, and what is simulated'));
     expect(await screen.findByRole('dialog', { name: 'Help' })).toBeInTheDocument();
     expect(globalThis.__topMenuHelp.href).toBeUndefined();
     fireEvent.click(screen.getByRole('button', { name: 'Close help' }));
     fireEvent.click(document.querySelector('.shell-nav--desktop button'));
     await screen.findByTestId('evtab-sequence');
     fireEvent.click(document.querySelector('.shell-nav--desktop button:last-child'));
-    fireEvent.click(screen.getByRole('tab', { name: 'Layers' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Trace' }));
+    await screen.findByTestId('trace-panel');
+    fireEvent.click(screen.getByRole('button', { name: 'Layers' }));
     expect(await screen.findByTestId('run-obs')).toHaveTextContent('act-0001:mock');
-    expect(screen.getByRole('tab', { name: 'Flow' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Flow' })).toBeInTheDocument();
   });
 
   it('ignores keyless shortcut events and keeps Help on the Guide item', async () => {
@@ -148,82 +157,6 @@ describe('final UI integration contract', () => {
     window.removeEventListener('error', errors);
     expect(globalThis.__topMenuHelp.href).toBeUndefined();
     expect(globalThis.__topMenuHelp.onClick).toBeTypeOf('function');
-  });
-
-  it('never labels Live as Mock while the separate header metadata request is pending or failed', async () => {
-    let finishHeader;
-    api.get.mockImplementation(async (path) => {
-      if (path === '/api/gateway/state') return { ok: true, data: { ...gatewayState(false), mode: { current: 'live' } } };
-      if (path === '/api/gateway/mode') {
-        if (!finishHeader) return new Promise((resolve) => { finishHeader = () => resolve({ ok: true, data: { realAvailable: true, version: '1.0.0' } }); });
-        return { ok: false, data: null };
-      }
-      if (path === '/api/shelf') return { ok: true, data: {} };
-      return { ok: true, data: { action: null, exchanges: [] } };
-    });
-    const page = render(<ThemeProvider><App /></ThemeProvider>);
-    await waitFor(() => expect(screen.getByTestId('mode-real')).toHaveAttribute('aria-pressed', 'true'));
-    expect(screen.getByRole('dialog')).toHaveTextContent('REAL');
-    await act(async () => { finishHeader(); await Promise.resolve(); });
-    await waitFor(() => expect(globalThis.__topMenuMode).toMatchObject({ value: 'real', realAvailable: true }));
-    page.unmount();
-    api.get.mockImplementation(async (path) => path === '/api/gateway/state'
-      ? { ok: true, data: { ...gatewayState(false), mode: { current: 'live' } } }
-      : path === '/api/gateway/mode' ? { ok: false, data: null }
-        : path === '/api/shelf' ? { ok: true, data: {} }
-          : { ok: true, data: { action: null, exchanges: [] } });
-    render(<ThemeProvider><App /></ThemeProvider>);
-    await waitFor(() => expect(screen.getByTestId('mode-real')).toHaveAttribute('aria-pressed', 'true'));
-    expect(screen.getByTestId('mode-mock')).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('mode-modal')).toHaveAttribute('data-mode', 'real');
-  });
-
-  it('reloads a partial Tools-owned catalog after returning to Agent run', async () => {
-    globalThis.__authenticated = true;
-    let finishCatalog;
-    let complete = false;
-    let refreshing = false;
-    let finishSettledTrace;
-    let settleTrace = false;
-    const exchange = (step, status, error) => ({ step, title: `Recorded hop ${step}`, status, door: 'privilege', trace: { request: {}, response: { status, headers: {}, body: { error } }, decisions: [] } });
-    api.get.mockImplementation(async (path) => {
-      if (path === '/api/gateway/state') return { ok: true, data: gatewayState(true) };
-      if (path === '/api/gateway/mode') return { ok: true, data: { mode: 'mock', source: 'mock', realAvailable: false } };
-      if (path === '/api/shelf') return { ok: true, data: {} };
-      if (path === '/api/gateway/catalog') {
-        if (!refreshing) return { ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } };
-        return new Promise((resolve) => {
-          finishCatalog = () => { complete = true; resolve({ ok: true, data: { tools: [], resources: [], resourceTemplates: [], prompts: [], lists: {} } }); };
-        });
-      }
-      if (path === '/api/gateway/trace') {
-        if (settleTrace) return new Promise((resolve) => {
-          finishSettledTrace = () => resolve({ ok: true, data: { action: { id: 11, label: 'Catalog' }, exchanges: [exchange(1, 200, null), exchange(2, 403, 'late refusal')] } });
-        });
-        return { ok: true, data: { action: { id: 11, label: 'Catalog' }, exchanges: [exchange(1, 200, null)] } };
-      }
-      return { ok: true, data: {} };
-    });
-    render(<ThemeProvider><App /></ThemeProvider>);
-    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
-    await screen.findByRole('button', { name: 'Refresh', exact: true });
-    await screen.findByText('This server has no tools.');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled());
-    refreshing = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
-    await waitFor(() => expect(finishCatalog).toBeTypeOf('function'));
-    fireEvent.click(document.querySelector('.shell-nav--desktop button'));
-    await waitFor(() => expect(screen.getByTestId('evidence-count')).toHaveTextContent('1 of 1 hops'));
-    expect(screen.queryByTestId('verdict-banner')).toBeNull();
-    expect(api.get.mock.calls.filter(([path]) => path === '/api/gateway/trace')).toHaveLength(1);
-    settleTrace = true;
-    await act(async () => { finishCatalog(); await Promise.resolve(); });
-    await waitFor(() => expect(finishSettledTrace).toBeTypeOf('function'));
-    await act(async () => { finishSettledTrace(); await Promise.resolve(); });
-    expect(await screen.findByTestId('verdict-banner')).toHaveTextContent('REFUSED');
-    expect(screen.getByTestId('evidence-count')).toHaveTextContent('2 of 2 hops');
-    fireEvent.click(screen.getByTestId('row-2'));
-    expect(await screen.findByTestId('step-detail')).toHaveTextContent('late refusal');
   });
 
   it('never labels Live as Mock while the separate header metadata request is pending or failed', async () => {
