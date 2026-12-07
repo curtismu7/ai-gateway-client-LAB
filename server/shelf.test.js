@@ -38,5 +38,5 @@ test('GET /api/shelf is reachable without a web build and reads SHELF_URL; POST 
 
 test('compose passes a usable SHELF_URL so the header Shelf button shows in Docker', () => {
   const compose = fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8');
-  assert.match(compose, /SHELF_URL:\s*\$\{SHELF_URL:-http:\/\/127\.0\.0\.1:4400\}/);
+  assert.match(compose, /SHELF_URL:\s*\$\{SHELF_URL:-https:\/\/local\.ping-devops\.com:8443\/demo-shelf\}/);
 });
