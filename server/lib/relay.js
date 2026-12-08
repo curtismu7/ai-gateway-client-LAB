@@ -14,6 +14,7 @@
 //     original) — a separate feature testing Privilege's LLM Gateway, not the
 //     MCP gateway this tool is about.
 const express = require('express');
+const { allowedHostsFrom, forwardedOrigin } = require('./safety');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -211,10 +212,15 @@ router.get('/events', (req, res) => {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+function browserOrigin(req) {
+  // Only the configured upstream proxy name can provide the public browser origin.
+  return forwardedOrigin(req, allowedHostsFrom(process.env)) || `${req.protocol || 'http'}://${req.get('host')}`;
+}
+
 /** In mock mode the browser is sent to this app's own mock authorize step; live mode uses the advertised URL. */
 function browserAuthUrl(req, authUrl) {
   if (!mode.isMock()) return authUrl.toString();
-  const local = new URL('/api/gateway/mock-idp/authorize', `${req.protocol}://${req.get('host')}`);
+  const local = new URL('/api/gateway/mock-idp/authorize', browserOrigin(req));
   local.search = authUrl.search;
   return local.toString();
 }
@@ -876,7 +882,8 @@ async function discoverAuth(sess) {
 // The cache outlives the gateway, though: a gateway that keeps its client
 // registry in memory forgets every client on restart. The cached id then
 // survives as a permanent poison pill unless isDcrClientStillKnown() below
-// notices and re-registers.
+// notices and re-registers. Direct and proxied sign-ins have different
+// callbacks, so they cannot share a registration.
 const dcrClientCache = new Map();
 
 async function isDcrClientStillKnown(tokenUri, client) {
@@ -900,15 +907,16 @@ async function isDcrClientStillKnown(tokenUri, client) {
 async function getOrRegisterDcrClient(authorizationUri, redirectUri, tokenEndpointAuthMethod = 'client_secret_post') {
   const registerUri = new URL(authorizationUri);
   registerUri.pathname = registerUri.pathname.replace(/\/authorize$/, '/register');
-  const cacheKey = registerUri.toString();
+  const registerUrl = registerUri.toString();
+  const cacheKey = `${registerUrl} ${redirectUri}`;
   if (dcrClientCache.has(cacheKey)) {
     const cached = dcrClientCache.get(cacheKey);
-    const tokenUri = cacheKey.replace(/\/register$/, '/token');
+    const tokenUri = registerUrl.replace(/\/register$/, '/token');
     if (await isDcrClientStillKnown(tokenUri, cached)) return cached;
     dcrClientCache.delete(cacheKey);
   }
 
-  const response = await guardedFetch(cacheKey, {
+  const response = await guardedFetch(registerUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -937,9 +945,7 @@ async function beginOAuthFlow(sess, req) {
   const challenge = sha256Base64Url(verifier);
   const oauthState = randomString(24);
 
-  const host = req.get('host');
-  const protocol = req.protocol || 'http';
-  const redirectUri = `${protocol}://${host}/api/gateway/auth/callback`;
+  const redirectUri = `${browserOrigin(req)}/api/gateway/auth/callback`;
 
   let clientId = sess.config.clientId;
   let dcrClientId = null;
@@ -962,6 +968,8 @@ async function beginOAuthFlow(sess, req) {
   }
 
   const authUrl = new URL(authorizationUri);
+  // DCR, the authorization request and the mock browser URL all use the same
+  // validated origin chosen above.
   authUrl.searchParams.set('client_id', clientId);
   authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('code_challenge', challenge);
@@ -1651,8 +1659,9 @@ module.exports.__test = {
   emitEvent,
   getSession,
   listAllMcpPages,
+  browserAuthUrl,
   reset() {
-    session = freshSession();
+    resetSession();
     sseClients.clear();
   },
 };

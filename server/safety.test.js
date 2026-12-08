@@ -70,6 +70,11 @@ test('same-origin writes: loopback origin equal to Host passes, any other origin
     assert.equal((await raw(port, { method: 'POST', headers: { ...h, origin: 'null' } })).status, 403);
     assert.equal((await raw(port, { method: 'POST', headers: { ...h, origin: 'http://127.0.0.1:6880', 'sec-fetch-site': 'cross-site' } })).status, 403);
     assert.equal((await raw(port, { method: 'POST', headers: { ...h, origin: 'http://127.0.0.1:6880', 'sec-fetch-site': 'same-origin' } })).status, 200);
+    assert.equal((await raw(port, { method: 'POST', headers: { host: '127.0.0.1:80', origin: 'http://127.0.0.1:80' } })).status, 200, 'direct explicit default port is equivalent');
+    assert.equal((await raw(port, { method: 'POST', headers: { ...h, origin: 'http://127.0.0.1:99999' } })).status, 403, 'out-of-range Origin port is refused');
+    for (const origin of ['http://127.0.0.1:6880/path', 'http://user@127.0.0.1:6880', 'http://127.0.0.1:6880?query', 'http://127.0.0.1:6880#fragment']) {
+      assert.equal((await raw(port, { method: 'POST', headers: { ...h, origin } })).status, 403, origin);
+    }
   });
 });
 
@@ -79,6 +84,8 @@ test('proxied write: accepted for a listed Host with a matching forwarded host a
     assert.equal((await raw(port, { method: 'DELETE', headers: via({ host: LAB.toUpperCase() }) })).status, 200, 'Host case does not matter');
     assert.equal((await raw(port, { method: 'POST', headers: via({ 'x-forwarded-proto': undefined }) })).status, 200, 'the scheme defaults to https');
     assert.equal((await raw(port, { method: 'POST', headers: via({ origin: 'http://proxy.example', 'x-forwarded-host': 'proxy.example', 'x-forwarded-proto': 'http' }) })).status, 200);
+    assert.equal((await raw(port, { method: 'POST', headers: via({ origin: 'https://proxy.example:443', 'x-forwarded-host': 'proxy.example:443' }) })).status, 200, 'explicit HTTPS default port');
+    assert.equal((await raw(port, { method: 'POST', headers: via({ origin: 'http://proxy.example:80', 'x-forwarded-host': 'proxy.example:80', 'x-forwarded-proto': 'http' }) })).status, 200, 'explicit HTTP default port');
   });
 });
 
@@ -91,6 +98,10 @@ test('proxied write: refused for a foreign origin, a forwarded host mismatch, th
       'http origin, https default': via({ origin: `http://${PROXY}`, 'x-forwarded-proto': undefined }),
       'unknown scheme': via({ origin: `ftp://${PROXY}`, 'x-forwarded-proto': 'ftp' }),
       'no forwarded host': via({ 'x-forwarded-host': undefined }),
+      'userinfo before forwarded host': via({ origin: 'https://attacker.example@proxy.example:8443/path' }),
+      'path after forwarded host': via({ origin: 'https://proxy.example:8443/not-an-origin' }),
+      'query after forwarded host': via({ origin: 'https://proxy.example:8443/?not-an-origin' }),
+      'fragment after forwarded host': via({ origin: 'https://proxy.example:8443/#not-an-origin' }),
       'cross-site': via({ 'sec-fetch-site': 'cross-site' }),
     };
     for (const [name, headers] of Object.entries(cases)) assert.equal((await raw(port, { method: 'POST', headers })).status, 403, name);
