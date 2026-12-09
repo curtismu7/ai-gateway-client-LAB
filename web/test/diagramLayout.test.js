@@ -81,6 +81,7 @@ test('the shell stacks its columns at the 900px breakpoint, in the script and in
   const app = read('../src/App.jsx');
   assert.match(jsx, /NARROW_QUERY = '\(max-width: 900px\)'/);
   assert.match(shellCss, /@media \(max-width: 900px\)\s*\{\s*\.inspector-shell-grid--narrow/);
+  assert.match(jsx, /matchMedia\(NARROW_QUERY\)/);
   assert.match(app, /matchMedia\('\(max-width: 900px\)'\)/);
   assert.doesNotMatch(jsx + shellCss + app, /768px/);
 });

@@ -10,25 +10,25 @@
 
 .flow-panel__title {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--fs-md);
 }
 
 .flow-panel__lede,
 .flow-step__why {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .flow-panel__hint {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .flow-panel__msg {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-xs);
 }
 
 .flow-panel__controls {
@@ -42,7 +42,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .flow-panel__speed select {
@@ -59,7 +59,7 @@
 }
 
 .flow-panel__count {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 
@@ -126,12 +126,11 @@
 }
 
 .flow-step {
-  border: 1px solid var(--border);
-  border-left: 4px solid var(--accent);
+  border: 1px solid var(--accent);
   border-radius: 8px;
   padding: 8px 10px;
   background: var(--surface);
-  font-size: 13px;
+  font-size: var(--fs-xs);
 }
 
 .flow-step p {
@@ -143,5 +142,4 @@
 }
 
 /* An expanded diagram box (the shared diagram kit's Passport) is wide enough for its details. */
-.react-flow__node.dk-open { width: 320px; }/* An expanded diagram box (the shared diagram kit's Passport) is wide enough for its details. */
 .react-flow__node.dk-open { width: 320px; }

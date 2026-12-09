@@ -23,14 +23,16 @@
 /* Top bar */
 .inspector-shell-topbar {
   position: relative; /* the TopMenu sign-in slot centers against this bar */
-  background: var(--th-bg-inset);
-  border-bottom: 1px solid var(--th-border);
+  background: var(--box-dark);
+  color: var(--on-box);
+  border-bottom: 3px solid transparent;
+  border-image: var(--accent-gradient) 1;
   padding: 10px 20px;
   display: flex;
   align-items: center;
   gap: 14px;
 }
-.inspector-shell-topbar h1 { font-size: 16px; font-weight: 600; color: var(--th-text); margin: 0; }
+.inspector-shell-topbar h1 { font-size: var(--font-size-base); font-weight: 600; color: var(--on-box); margin: 0; }
 .inspector-shell-topbar__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--status-ok); flex-shrink: 0; }
 .inspector-shell-topbar__dot--off { background: var(--accent); }
 .inspector-shell-topbar__status { font-size: var(--font-size-2xs); color: var(--th-text-muted); }
@@ -165,7 +167,7 @@
 /* Tree groups */
 .inspector-shell-tree-group__label {
   padding: 8px 16px 4px;
-  font-size: 10px;
+  font-size: var(--font-size-3xs);
   font-weight: 700;
   color: var(--th-text-muted);
   text-transform: uppercase;
@@ -213,7 +215,7 @@
 .inspector-shell-tree-item__badge--write { background: var(--surface-2); color: var(--text); }
 .inspector-shell-tree-item__badge--sensitive { background: var(--accent-soft); color: var(--text); }
 .inspector-shell-tree-item__badge--order { background: var(--accent-soft); color: var(--text); margin-left: 6px; }
-.inspector-shell-tree-item__token-icon { font-size: 10px; line-height: 1; color: var(--accent); flex-shrink: 0; }
+.inspector-shell-tree-item__token-icon { font-size: var(--font-size-3xs); line-height: 1; color: var(--accent); flex-shrink: 0; }
 .inspector-shell-tree-item__token-icon--write { color: var(--muted); }
 .inspector-shell-tree-item__token-icon--sensitive { color: var(--accent); }
 

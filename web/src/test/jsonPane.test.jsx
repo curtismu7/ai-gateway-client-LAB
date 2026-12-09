@@ -1,4 +1,4 @@
-// Rule 24: every JSON pane in this lab is the shared JsonPane (vendored byte-for-byte, pinned), with a Form | JSON
+// Rule 24: every JSON pane uses this lab-owned, pinned JsonPane (not the shared json package), with a Form | JSON
 // toggle, the important keys stood out, the full view (no cap), and hostile text shown as text.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';

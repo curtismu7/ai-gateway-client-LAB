@@ -114,7 +114,7 @@ The **Layers** tab (beside Trace) shows the shared panel for one action: the dec
 ## Tests
 
 ```bash
-npm test --prefix server   # node:test, run on Node 26; mock-mode tests prove zero outbound attempts
+npm test --prefix server   # node:test on Node 26; mock-mode tests prove zero outbound attempts
 ```
 
 ## Development

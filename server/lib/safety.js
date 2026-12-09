@@ -16,6 +16,23 @@ function allowedHostsFrom(env = process.env) {
 
 const hostName = (hostHeader) => String(hostHeader || '').trim().toLowerCase().replace(/:\d+$/, '');
 
+// Only a request to the explicitly allowed upstream name may carry the proxy's public origin.
+// Loopback requests must never gain an arbitrary browser authority from forwarded headers.
+function forwardedOrigin(req, allowedHosts = new Set()) {
+  if (!allowedHosts.has(hostName(req.get('host')))) return null;
+  const proto = String(req.get('x-forwarded-proto') || 'https').toLowerCase();
+  const authority = String(req.get('x-forwarded-host') || '').toLowerCase();
+  if (!authority || !['http', 'https'].includes(proto)) return null;
+  try {
+    const url = new URL(`${proto}://${authority}`);
+    const defaultPort = proto === 'https' ? '443' : '80';
+    // URL.host drops an explicit default port; compare the equivalent forms.
+    return url.host === authority || `${url.host}:${defaultPort}` === authority ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 function makeGuard(allowedHosts = new Set()) {
   return function hostAndOriginGuard(req, res, next) {
     const hostname = hostName(req.headers.host);
@@ -23,19 +40,28 @@ function makeGuard(allowedHosts = new Set()) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       if (String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site') return res.status(403).json({ error: 'cross_origin_write' });
       if (req.headers.origin) {
-        let origin = null;
-        try { origin = new URL(req.headers.origin).host; } catch { /* keep null */ }
-        // Behind the lab-proxy the browser's origin is the proxy's public one (local.ping-devops.com:8443) while Host is this app's
-        // own name. The proxy sets X-Forwarded-Host/-Proto; they are believed only when Host is one of the allowed names (loopback
-        // does not count), so a request that did not come through the proxy cannot use them.
-        const xfh = String(req.headers['x-forwarded-host'] || '').toLowerCase();
-        const xfp = String(req.headers['x-forwarded-proto'] || 'https').toLowerCase();
-        const proxied = allowedHosts.has(hostname) && xfh !== '' && (xfp === 'https' || xfp === 'http') && req.headers.origin === `${xfp}://${xfh}`;
-        if (origin !== req.headers.host && !proxied) return res.status(403).json({ error: 'cross_origin_write' });
+        let origin = '';
+        let ownOrigin = '';
+        try {
+          if (req.headers.origin === 'null') throw new Error('opaque origin');
+          if (/:\d{6,}(?:[/?#]|$)/.test(req.headers.origin)) throw new Error('invalid origin port');
+          const parsed = new URL(req.headers.origin);
+          // An Origin is a scheme and authority only. Parsing alone would
+          // silently discard credentials, a path, query or fragment.
+          if (['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password
+              && parsed.pathname === '/' && !parsed.search && !parsed.hash) origin = parsed.origin.toLowerCase();
+          // Normalize both sides. A raw port with more than five digits is invalid.
+          const authority = String(req.headers.host || '').toLowerCase();
+          const rawPort = authority.slice(authority.lastIndexOf(':') + 1);
+          if (/^\d{6,}$/.test(rawPort)) throw new Error('invalid host port');
+          ownOrigin = new URL(`${req.protocol === 'https' ? 'https' : 'http'}://${authority}`).origin;
+        } catch { /* an invalid origin or Host never passes */ }
+        const publicOrigin = forwardedOrigin(req, allowedHosts);
+        if (!origin || (origin !== ownOrigin && origin !== publicOrigin)) return res.status(403).json({ error: 'cross_origin_write' });
       }
     }
     next();
   };
 }
 
-module.exports = { allowedHostsFrom, makeGuard, LOOPBACK_HOSTNAMES };
+module.exports = { allowedHostsFrom, forwardedOrigin, makeGuard, LOOPBACK_HOSTNAMES };

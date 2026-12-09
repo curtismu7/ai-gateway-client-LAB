@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const http = require('http');
 
 process.env.DOOR_STORE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-gateway-client-netguard-'));
 process.env.GATEWAY_ENV_PATH = path.join(process.env.DOOR_STORE_DIR, 'gateway.env');
@@ -16,6 +17,22 @@ const express = require('express');
 const relay = require('./lib/relay');
 const netguard = require('./lib/netguard');
 const mode = require('./lib/mode');
+
+// Node's fetch replaces Host with the loopback address. Simulate the proxy
+// with raw HTTP so the configured upstream name actually reaches the guard.
+const raw = (port, { method = 'GET', pathname = '/', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+  const request = http.request({ host: '127.0.0.1', port, path: pathname, method, headers }, (response) => {
+    let text = '';
+    response.on('data', (chunk) => { text += chunk; });
+    response.on('end', () => resolve({
+      status: response.statusCode,
+      headers: { get: (name) => response.headers[name.toLowerCase()] || null },
+      json: async () => JSON.parse(text),
+    }));
+  });
+  request.on('error', reject);
+  request.end(body);
+});
 
 test('mode defaults to mock and live needs a confirm at runtime', () => {
   assert.equal(mode.currentMode(), 'mock');
@@ -96,6 +113,126 @@ test('a full mock sign-in, discovery and tool call makes zero outbound attempts'
   assert.deepEqual(violations, [], 'no request may leave for a non-loopback origin');
   assert.equal(netguard.stats.outbound, outboundBefore, 'the real network was never used');
   assert.ok(netguard.stats.mockServed > 0, 'the flow was served by the in-process mock');
+});
+
+test('the configured lab-proxy origin survives mock OAuth authorize and callback', async () => {
+  const allowed = process.env.LAB_ALLOWED_HOSTS;
+  process.env.LAB_ALLOWED_HOSTS = 'ai-gateway-client.lab.example';
+  relay.__test.reset();
+  const { makeGuard, allowedHostsFrom } = require('./lib/safety');
+  const app = express();
+  app.use(express.json());
+  app.use(makeGuard(allowedHostsFrom()));
+  app.use('/api/gateway', (req, _res, next) => { if (req.path === '/auth/start') forwardedReturns.push(req.body?.returnTo); next(); });
+  app.use('/api/gateway', relay);
+  const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const outboundBefore = netguard.stats.outbound;
+  const realFetch = globalThis.fetch;
+  const violations = [];
+  const forwardedReturns = [];
+  const proxy = 'https://agc-proxy.example:8443';
+  const forwarded = { host: 'ai-gateway-client.lab.example:6880', 'x-forwarded-host': 'agc-proxy.example:8443', 'x-forwarded-proto': 'https' };
+  const throughProxy = (url, init = {}) => {
+    const target = new URL(url, proxy);
+    if (target.origin !== new URL(proxy).origin) violations.push(target.origin);
+    return raw(server.address().port, { ...init, pathname: `${target.pathname}${target.search}`, headers: { 'content-length': Buffer.byteLength(init.body || ''), ...forwarded, ...init.headers } });
+  };
+  globalThis.fetch = (input, init) => {
+    const url = new URL(String(input && input.url ? input.url : input));
+    if (url.hostname !== '127.0.0.1') violations.push(url.origin);
+    return realFetch(input, init);
+  };
+  try {
+    // A direct registration must not be reused for the proxied callback.
+    const direct = await (await realFetch(`${base}/api/gateway/auth/start`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ returnTo: '/' }),
+    })).json();
+    const directAuth = new URL(direct.authUrl);
+    assert.equal(directAuth.origin, base);
+    assert.equal(directAuth.searchParams.get('redirect_uri'), `${base}/api/gateway/auth/callback`);
+    const directClient = directAuth.searchParams.get('client_id');
+    const started = await throughProxy('/api/gateway/auth/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', origin: proxy },
+      body: JSON.stringify({ returnTo: '/ai-gateway-client/' }),
+    });
+    const start = await started.json();
+    assert.equal(started.status, 200, JSON.stringify(start));
+    const auth = new URL(start.authUrl);
+    assert.equal(auth.origin, proxy);
+    assert.equal(auth.searchParams.get('redirect_uri'), `${proxy}/api/gateway/auth/callback`);
+    assert.notEqual(auth.searchParams.get('client_id'), directClient, 'each callback origin has its own registration');
+    const directAgain = await (await realFetch(`${base}/api/gateway/auth/start`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ returnTo: '/' }),
+    })).json();
+    const directAgainAuth = new URL(directAgain.authUrl);
+    assert.equal(directAgainAuth.searchParams.get('client_id'), directClient, 'the direct registration is still reusable');
+    const finalStart = await throughProxy('/api/gateway/auth/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', origin: proxy },
+      body: JSON.stringify({ returnTo: '/ai-gateway-client/' }),
+    });
+    const finalAuth = new URL((await finalStart.json()).authUrl);
+    assert.deepEqual(forwardedReturns, ['/', '/ai-gateway-client/', '/', '/ai-gateway-client/']);
+    assert.equal(finalAuth.searchParams.get('client_id'), auth.searchParams.get('client_id'), 'the proxy registration is reusable too');
+    const authorize = await throughProxy(finalAuth, { redirect: 'manual' });
+    assert.equal(authorize.status, 302);
+    const callback = await throughProxy(authorize.headers.get('location'), { redirect: 'manual' });
+    assert.equal(callback.headers.get('location'), '/ai-gateway-client/?auth=success');
+    const tools = await throughProxy('/api/gateway/tools/list', { method: 'POST', headers: { origin: proxy } });
+    assert.equal(tools.status, 200);
+    assert.equal((await tools.json()).tools.length, 4);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (allowed === undefined) delete process.env.LAB_ALLOWED_HOSTS; else process.env.LAB_ALLOWED_HOSTS = allowed;
+    relay.__test.reset();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.deepEqual(violations, []);
+  assert.equal(netguard.stats.outbound, outboundBefore);
+});
+
+test('direct HTTPS remains valid without forwarding and loopback ignores forwarded headers', () => {
+  const allowed = process.env.LAB_ALLOWED_HOSTS;
+  process.env.LAB_ALLOWED_HOSTS = 'ai-gateway-client.lab.example';
+  try {
+    const auth = relay.__test.browserAuthUrl({
+      protocol: 'https',
+      get: (name) => ({ host: 'ai-gateway-client.lab.example:6880' })[name],
+    }, new URL('https://ai-gateway-client.lab.example:6880/api/gateway/mock-idp/authorize'));
+    assert.equal(auth, 'https://ai-gateway-client.lab.example:6880/api/gateway/mock-idp/authorize');
+  } finally {
+    if (allowed === undefined) delete process.env.LAB_ALLOWED_HOSTS; else process.env.LAB_ALLOWED_HOSTS = allowed;
+  }
+});
+
+test('default-port forwarding and direct HTTPS retain the right browser origin', () => {
+  const allowed = process.env.LAB_ALLOWED_HOSTS;
+  process.env.LAB_ALLOWED_HOSTS = 'ai-gateway-client.lab.example';
+  try {
+    for (const [proto, forwardedHost, expected] of [
+      ['https', 'agc-proxy.example:443', 'https://agc-proxy.example'],
+      ['http', 'agc-proxy.example:80', 'http://agc-proxy.example'],
+    ]) {
+      const auth = relay.__test.browserAuthUrl({
+        protocol: 'http',
+        get: (name) => ({
+          host: 'ai-gateway-client.lab.example:6880',
+          'x-forwarded-proto': proto,
+          'x-forwarded-host': forwardedHost,
+        })[name],
+      }, new URL('http://ai-gateway-client.lab.example:6880/api/gateway/mock-idp/authorize'));
+      assert.equal(auth, `${expected}/api/gateway/mock-idp/authorize`);
+    }
+  } finally {
+    if (allowed === undefined) delete process.env.LAB_ALLOWED_HOSTS; else process.env.LAB_ALLOWED_HOSTS = allowed;
+  }
+});
+
+test('a loopback request cannot select an arbitrary forwarded public origin', () => {
+  const auth = relay.__test.browserAuthUrl({
+    get: (name) => ({ host: '127.0.0.1:6880', 'x-forwarded-host': 'attacker.example', 'x-forwarded-proto': 'https' })[name],
+  }, new URL('http://127.0.0.1:6880/api/gateway/mock-idp/authorize'));
+  assert.equal(auth, 'http://127.0.0.1:6880/api/gateway/mock-idp/authorize');
 });
 
 test('a live gateway typed in mock mode is refused with a clear reason', async () => {

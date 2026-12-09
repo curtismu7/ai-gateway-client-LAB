@@ -61,6 +61,9 @@ app.post('/api/mode', express.json({ limit: '2kb' }), (req, res) => {
   }
   const err = mode.setMode(b.source === 'real' ? 'live' : 'mock', { confirm: true });
   if (err) return res.status(err === 'confirm_required' ? 409 : 400).json({ error: err, message: 'The switch was refused.' });
+  // Match the older PUT /api/gateway/mode route: clear evidence, preserve the
+  // connected SSE clients and announce the new mode on their relay streams.
+  relay.resetSessionAnnounceMode();
   return res.json({ source: b.source });
 });
 
