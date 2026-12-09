@@ -123,18 +123,20 @@ test('the configured lab-proxy origin survives mock OAuth authorize and callback
   const app = express();
   app.use(express.json());
   app.use(makeGuard(allowedHostsFrom()));
+  app.use('/api/gateway', (req, _res, next) => { if (req.path === '/auth/start') forwardedReturns.push(req.body?.returnTo); next(); });
   app.use('/api/gateway', relay);
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const outboundBefore = netguard.stats.outbound;
   const realFetch = globalThis.fetch;
   const violations = [];
+  const forwardedReturns = [];
   const proxy = 'https://agc-proxy.example:8443';
   const forwarded = { host: 'ai-gateway-client.lab.example:6880', 'x-forwarded-host': 'agc-proxy.example:8443', 'x-forwarded-proto': 'https' };
   const throughProxy = (url, init = {}) => {
     const target = new URL(url, proxy);
     if (target.origin !== new URL(proxy).origin) violations.push(target.origin);
-    return raw(server.address().port, { ...init, pathname: `${target.pathname}${target.search}`, headers: { ...forwarded, ...init.headers } });
+    return raw(server.address().port, { ...init, pathname: `${target.pathname}${target.search}`, headers: { 'content-length': Buffer.byteLength(init.body || ''), ...forwarded, ...init.headers } });
   };
   globalThis.fetch = (input, init) => {
     const url = new URL(String(input && input.url ? input.url : input));
@@ -152,7 +154,7 @@ test('the configured lab-proxy origin survives mock OAuth authorize and callback
     const directClient = directAuth.searchParams.get('client_id');
     const started = await throughProxy('/api/gateway/auth/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json', origin: proxy },
-      body: JSON.stringify({ returnTo: '/' }),
+      body: JSON.stringify({ returnTo: '/ai-gateway-client/' }),
     });
     const start = await started.json();
     assert.equal(started.status, 200, JSON.stringify(start));
@@ -167,14 +169,15 @@ test('the configured lab-proxy origin survives mock OAuth authorize and callback
     assert.equal(directAgainAuth.searchParams.get('client_id'), directClient, 'the direct registration is still reusable');
     const finalStart = await throughProxy('/api/gateway/auth/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json', origin: proxy },
-      body: JSON.stringify({ returnTo: '/' }),
+      body: JSON.stringify({ returnTo: '/ai-gateway-client/' }),
     });
     const finalAuth = new URL((await finalStart.json()).authUrl);
+    assert.deepEqual(forwardedReturns, ['/', '/ai-gateway-client/', '/', '/ai-gateway-client/']);
     assert.equal(finalAuth.searchParams.get('client_id'), auth.searchParams.get('client_id'), 'the proxy registration is reusable too');
     const authorize = await throughProxy(finalAuth, { redirect: 'manual' });
     assert.equal(authorize.status, 302);
     const callback = await throughProxy(authorize.headers.get('location'), { redirect: 'manual' });
-    assert.equal(callback.headers.get('location'), '/?auth=success');
+    assert.equal(callback.headers.get('location'), '/ai-gateway-client/?auth=success');
     const tools = await throughProxy('/api/gateway/tools/list', { method: 'POST', headers: { origin: proxy } });
     assert.equal(tools.status, 200);
     assert.equal((await tools.json()).tools.length, 4);

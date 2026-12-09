@@ -11,6 +11,7 @@ without trusting an anonymous forwarded Host header or changing Real mode.
 2. The sign-in start endpoint's existing tests pass with the forwarded request headers, pinning the regression. Direct loopback operation keeps its current own-origin behavior.
 3. A matching proto with a non-matching Host is refused; a forwarded public authority cannot create credentials in the URL or use non-http(s). Existing host/same-origin checks remain in force.
 4. The full suite passes; a production Docker Mock flow through `/ai-gateway-client/` completes authorization and loads tools with no console errors.
+5. The UI sends its own sanitized pathname as `returnTo`, so a proxy-path callback returns to `/ai-gateway-client/?auth=success` rather than the shared shelf at `/`. A direct `/` sign-in still returns to `/?auth=success`; hashes, queries, absolute URLs and scheme-relative URLs remain refused by the server.
 
 ## Unhappy paths
 - Direct loopback and direct HTTPS retain own-origin behavior without forwarding. Invalid or untrusted forwarded headers are ignored, leaving the existing own-origin/host guards in force.

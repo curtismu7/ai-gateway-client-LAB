@@ -262,6 +262,14 @@ describe('final UI integration contract', () => {
     await waitFor(() => expect(JSON.parse(sessionStorage.getItem('ai-gateway-client-page') || '{}').page).toBe('agent'));
     expect(api.post).toHaveBeenLastCalledWith('/api/gateway/auth/start', { returnTo: '/' });
 
+    vi.spyOn(window, 'location', 'get').mockRestore();
+    api.post.mockResolvedValueOnce({ ok: false, data: {} });
+    window.history.replaceState({}, '', '/ai-gateway-client/');
+    fireEvent.click(screen.getByTestId('composer-run'));
+    expect(api.post).toHaveBeenLastCalledWith('/api/gateway/auth/start', { returnTo: '/ai-gateway-client/' });
+
+    await waitFor(() => expect(screen.getByTestId('composer-run')).toBeEnabled());
+
     fireEvent.click(screen.getByTestId('reset'));
     await waitFor(() => expect(screen.getByText(/Reset: the relay is cleared/)).toBeInTheDocument());
     expect(screen.getByTestId('composer-run')).toBeInTheDocument();

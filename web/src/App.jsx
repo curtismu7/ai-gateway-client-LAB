@@ -259,7 +259,9 @@ export default function App() {
     if (doorUrlInput !== state?.config?.mcpUrl) {
       await api.post('/api/gateway/config', { gatewayMode: state.gatewayMode, mcpUrl: doorUrlInput });
     }
-    const { data, ok } = await api.post('/api/gateway/auth/start', { returnTo: '/' });
+    // A proxied lab's root is its /<lab>/ path, not the shared shelf at /.
+    // The server's existing sanitizer keeps this a local path without a query or hash.
+    const { data, ok } = await api.post('/api/gateway/auth/start', { returnTo: window.location.pathname || '/' });
     if (!ok) { setBanner({ message: data?.error || 'Failed to start sign-in.' }); return null; }
     // An open Direct-mode server has no OAuth: nothing to sign in to, and no redirect reloads the page,
     // so refresh the state and list the tools here.
